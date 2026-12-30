@@ -1,0 +1,22 @@
+{
+  "cfw_sdk": {
+    "repository": "josemalm32/cic-plugin-framework",
+    "release": "v0.12.0",
+    "asset": "CFW-sdk.zip",
+    "sha256": "eb3dc0c25f38d21693ad9905e62dee4e35e32ba93a1fa0def0519c7474960a04"
+  },
+  "engine_rpm": {
+    "repository": "josemalm32/cic-live-monitor",
+    "commit": "5bb6843b8b000ec8e73a667f9acf302bed4cb8c6",
+    "path": "profiles/ef.inc",
+    "used": "STATUS_MOTORDREHZAHL of the UDS DDE7 profiles: DID 5955, 2 bytes at position 1, x 0.5 rpm"
+  },
+  "egs_reads": {
+    "repository": "OBDb/BMW-5-Series",
+    "commit": "7a470ee5996fccaf7a8c2fddc8d5f30525d7b9bf",
+    "path": "signalsets/v3/default.json",
+    "sha256": "e6394d77938a8f05b25312e3bc35a222d40b0ae811b612e1c05c2d837c8d92e8",
+    "license": "CC-BY-SA-4.0",
+    "used": "22 DA12 DA1F DA22 DA25 DA28 DA2A DA2E DA37 at EGS 0x18"
+  }
+}
