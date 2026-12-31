@@ -5,8 +5,8 @@ give; the car test below collects them in the log.
 
 ## Package
 
-- `app/dist/gearbox-monitor.zip`, made by `scripts/build.sh` from commit `PENDING`.
-- SHA-256: `PENDING`
+- `app/dist/gearbox-monitor.zip`, made by `scripts/build.sh` from commit `f429be4`.
+- SHA-256: `5da15e39caba90bd5c34c3072c372a4dfa9e3bf5a8efc31e69c9e0441f31d167`
 - The build is reproducible: the same commit and SDK give the same ZIP and the same previews.
 - The ZIP holds `plugin.ini`, `app.so`, `LICENSE.md`, `NOTICE.md` and `receipt.json`. The receipt says
   "host/build only; no vehicle validation".
