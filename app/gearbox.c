@@ -13,32 +13,22 @@
 #define BULLET "\xE2\x80\xA2"
 
 const GbReadInfo gb_reads[GB_READS] = {
-    {"Position", EGS_ADDRESS, EGS_DID_POSITION, 2, GB_EVERY, 0},
-    {"Speeds", EGS_ADDRESS, EGS_DID_SPEEDS, 4, GB_EVERY, 0},
-    {"Engine rpm", GB_DDE, ENGINE_DID, 2, GB_EVERY, 0},
-    {"Lock-up", EGS_ADDRESS, EGS_DID_LOCKUP, 2, GB_EVERY, 0},
-    {"Kickdown", EGS_ADDRESS, EGS_DID_KICKDOWN, 2, GB_ALTERNATE, 0},
-    {"Brake", EGS_ADDRESS, EGS_DID_BRAKE, 2, GB_ALTERNATE, 0},
-    {"ATF temp", EGS_ADDRESS, EGS_DID_ATF, 2, GB_SLOW, 0},
-    {"Oil temp", EGS_ADDRESS, EGS_DID_OIL, 2, GB_SLOW, 0},
-    {"Time D/S/M", EGS_ADDRESS, EGS_DID_TIMES, 12, GB_RARE, 0},
-    {"EGS gear", EGS_ADDRESS, EGS_DID_GEAR, 2, GB_EVERY, 0},
-    {"EGS rpm", EGS_ADDRESS, EGS_DID_ENGINE, 2, GB_EVERY, 0},
-    {"DDE gear", GB_DDE, DDE_DID_ACTUAL_GEAR, 1, GB_ALTERNATE, 1},
-    {"DDE gear int", GB_DDE, DDE_DID_INTERNAL_GEAR, 1, GB_ALTERNATE, 1},
-    {"CIC gear", HU_ADDRESS, HU_DID_GEAR, 1, GB_ALTERNATE, 1},
-    {"EGS ident", EGS_ADDRESS, UDS_DID_SGBD_INDEX, 1, GB_ONCE, 0},
+    {"Position", EGS_ADDRESS, EGS_DID_POSITION, 2, GB_EVERY},
+    {"Speeds", EGS_ADDRESS, EGS_DID_SPEEDS, 4, GB_EVERY},
+    {"Engine rpm", GB_DDE, ENGINE_DID, 2, GB_EVERY},
+    {"Lock-up", EGS_ADDRESS, EGS_DID_LOCKUP, 2, GB_EVERY},
+    {"Brake", EGS_ADDRESS, EGS_DID_BRAKE, 2, GB_ALTERNATE},
+    {"ATF temp", EGS_ADDRESS, EGS_DID_ATF, 2, GB_SLOW},
+    {"Oil temp", EGS_ADDRESS, EGS_DID_OIL, 2, GB_SLOW},
+    {"EGS gear", EGS_ADDRESS, EGS_DID_GEAR, 2, GB_EVERY},
+    {"EGS rpm", EGS_ADDRESS, EGS_DID_ENGINE, 2, GB_EVERY},
+    {"EGS ident", EGS_ADDRESS, UDS_DID_SGBD_INDEX, 1, GB_ONCE},
 };
-
-/* First-generation ZF 8HP, gears 1 to 8, x 1000. The 8HP45, 8HP55, 8HP70 and 8HP90 (BMW GA8HP45Z, GA8HP70Z ...)
- * share these ratios; the second generation (8HP50, 8HP75, from 2014) does not. */
-static const unsigned ratios[8] = {4714, 3143, 2106, 1667, 1285, 1000, 839, 667};
 
 #define ENGINE_BAR_RPM 5000
 #define OUTPUT_BAR_RPM 6000
 #define SLIP_BAR_RPM 1000
 #define ATF_SCALE_MAX 150
-#define KICKDOWN_ON 50u
 
 static int iabs(int v)
 {
@@ -54,11 +44,6 @@ static int s16(const uint8_t *d)
 {
     unsigned v = be16(d);
     return v >= 0x8000u ? (int)v - 0x10000 : (int)v;
-}
-
-static uint32_t be32(const uint8_t *d)
-{
-    return (uint32_t)d[0] << 24 | (uint32_t)d[1] << 16 | (uint32_t)d[2] << 8 | d[3];
 }
 
 /* Time since then. A time after now (a clock read before the snapshot) counts as 0, not as 49 days. */
@@ -77,7 +62,6 @@ int gb_fresh(const GbModel *m, unsigned read, uint32_t now)
     if (!r->have || r->status == GB_NRC || r->status == GB_BAD || r->status == GB_OFF) return 0;
     switch (gb_reads[read].period) {
     case GB_SLOW: age = GB_SLOW_AGE_MS; break;
-    case GB_RARE: age = GB_RARE_AGE_MS; break;
     case GB_ONCE: return 1;
     default: age = GB_FAST_AGE_MS; break;
     }
@@ -144,15 +128,6 @@ int gb_second_byte(const GbModel *m, unsigned read, uint32_t now, unsigned *valu
     return 1;
 }
 
-int gb_times(const GbModel *m, uint32_t now, uint32_t times[3])
-{
-    const uint8_t *d = data_of(m, GB_TIMES, now);
-    unsigned i;
-    if (!d || be32(d) == 0xFFFFFFFFu) return 0;
-    for (i = 0; i < 3; ++i) times[i] = be32(d + 4 * i);
-    return 1;
-}
-
 int gb_position(const GbModel *m, uint32_t now, unsigned *position)
 {
     const uint8_t *d = data_of(m, GB_POSITION, now);
@@ -172,23 +147,17 @@ unsigned gb_lever_of_position(unsigned position)
     }
 }
 
-/* The lever by DA27, GB_LEVER_NONE when it has no fresh known value. */
-static unsigned lever_by_position(const GbModel *m, uint32_t now)
+unsigned gb_lever(const GbModel *m, uint32_t now)
 {
     unsigned v;
     return gb_position(m, now, &v) ? gb_lever_of_position(v) : GB_LEVER_NONE;
 }
 
-unsigned gb_lever(const GbModel *m, const GbSession *s, uint32_t now, unsigned *source)
+unsigned gb_drive_gear(const GbModel *m, uint32_t now)
 {
-    unsigned lever = s->doubted & GB_DOUBT_POSITION ? GB_LEVER_NONE : lever_by_position(m, now);
-    *source = lever == GB_LEVER_NONE ? GB_SOURCE_NONE : GB_SOURCE_POSITION;
-    return lever;
-}
-
-const char *gb_source_name(unsigned source)
-{
-    return source == GB_SOURCE_POSITION ? "DA27" : "none";
+    char g;
+    if (gb_lever(m, now) != GB_LEVER_D || !gb_egs_gear(m, now, &g) || g == 'R') return 0;
+    return (unsigned)(g - '0');
 }
 
 unsigned gb_ratio_x1000(int turbine, int output)
@@ -196,18 +165,6 @@ unsigned gb_ratio_x1000(int turbine, int output)
     unsigned t = (unsigned)iabs(turbine), o = (unsigned)iabs(output);
     if (o < (unsigned)GB_MOVING_RPM) return 0;
     return (t * 1000u + o / 2u) / o;
-}
-
-unsigned gb_gear_of(int turbine, int output)
-{
-    unsigned r = gb_ratio_x1000(turbine, output), i;
-    if (!r) return 0;
-    for (i = 0; i < 8; ++i) {
-        unsigned diff = r > ratios[i] ? r - ratios[i] : ratios[i] - r;
-        /* The ratios are at least 19 % apart: only one can be within 3 %. */
-        if (diff * 100u <= ratios[i] * 3u) return i + 1u;
-    }
-    return 0;
 }
 
 unsigned gb_unsupported(unsigned nrc)
@@ -254,39 +211,51 @@ const char *gb_status_text(unsigned status, unsigned nrc, char *text, unsigned s
     return text;
 }
 
+void gb_duration_text(uint32_t ms, char *text, unsigned size)
+{
+    uint32_t sec = ms / 1000u;
+    if (sec < 3600u) snprintf(text, size, "%u:%02u", (unsigned)(sec / 60u), (unsigned)(sec % 60u));
+    else snprintf(text, size, "%uh%02u", (unsigned)(sec / 3600u), (unsigned)(sec / 60u % 60u));
+}
+
 /* ---- session ---- */
 
-void gb_session_reset_maxima(GbSession *s)
+void gb_session_reset(GbSession *s)
 {
     s->atf_max = s->slip_max = 0;
     s->have_atf_max = s->have_slip_max = 0;
+    memset(s->gear_time_ms, 0, sizeof s->gear_time_ms);
+    s->shifts = 0;
 }
 
 void gb_session_init(GbSession *s)
 {
     memset(s, 0, sizeof *s);
-    gb_session_reset_maxima(s);
+    gb_session_reset(s);
 }
 
-/* P while the output shaft turns, or R in a forward gear, cannot be true. When DA27 says so on GB_DOUBT_REPLIES
- * speed replies in a row, it is not used again in this session. */
-static void doubt(GbSession *s, const GbModel *m, uint32_t now, int turbine, int output)
+/* Time in each gear and the shifts, from each new DA2E reply. Replies further apart than GB_GEAR_GAP_MS are not
+ * joined: the reader was paused, or the gearbox did not answer in between. */
+static void drive(GbSession *s, const GbModel *m, uint32_t now)
 {
-    unsigned lever = lever_by_position(m, now);
-    uint32_t apart = m->raw[GB_POSITION].ok_ms - m->raw[GB_SPEEDS].ok_ms;
-    int against = 0;
-    if (s->doubted & GB_DOUBT_POSITION) return;
-    if (apart >= 0x80000000u) apart = 0u - apart;
-    if (lever != GB_LEVER_NONE && apart <= GB_SAME_CYCLE_MS && iabs(output) >= GB_DOUBT_RPM)
-        against = lever == GB_LEVER_P || (lever == GB_LEVER_R && gb_gear_of(turbine, output));
-    s->against = against ? (uint8_t)(s->against + 1u) : 0;
-    if (s->against >= GB_DOUBT_REPLIES) s->doubted = (uint8_t)(s->doubted | GB_DOUBT_POSITION);
+    const GbRaw *r = &m->raw[GB_EGS_GEAR];
+    unsigned gear;
+    uint32_t gap;
+    if (!r->have || r->ok == s->gear_seen) return;
+    s->gear_seen = r->ok;
+    gear = gb_drive_gear(m, now);
+    gap = since(r->ok_ms, s->drive_ms);
+    if (s->drive_gear && gap <= GB_GEAR_GAP_MS) {
+        s->gear_time_ms[s->drive_gear - 1u] += gap;
+        if (gear && gear != s->drive_gear && s->shifts < 0xFFFFu) ++s->shifts;
+    }
+    s->drive_gear = (uint8_t)gear;
+    s->drive_ms = r->ok_ms;
 }
 
 void gb_session_update(GbSession *s, const GbModel *m, uint32_t now)
 {
     const GbRaw *speeds = &m->raw[GB_SPEEDS], *engine = &m->raw[GB_ENGINE], *atf = &m->raw[GB_ATF];
-    unsigned source, lever;
     int turbine = 0, output = 0, rpm = 0, celsius;
     int have_speeds = gb_speeds(m, now, &turbine, &output);
     int have_engine = gb_engine_rpm(m, now, &rpm);
@@ -296,19 +265,7 @@ void gb_session_update(GbSession *s, const GbModel *m, uint32_t now)
     if (have_speeds) s->speeds_seen = speeds->ok;
     if (have_engine) s->engine_seen = engine->ok;
 
-    if (new_speeds) doubt(s, m, now, turbine, output);
-    lever = gb_lever(m, s, now, &source);
-    s->source = (uint8_t)source;
-    /* The gear comes from the ratio in D, and also without a lever position: some EGS report none that is usable. */
-    if (lever == GB_LEVER_P || lever == GB_LEVER_R || lever == GB_LEVER_N) {
-        s->gear = 0;
-    } else if (new_speeds) {
-        unsigned gear = gb_gear_of(turbine, output);
-        if (gear) {
-            s->gear = (uint8_t)gear;
-            s->gear_ms = speeds->ok_ms;
-        }
-    }
+    drive(s, m, now);
 
     /* Slip while driving only: at a standstill in gear it is the idle speed of the engine. */
     if ((new_speeds || new_engine) && have_speeds && have_engine && iabs(output) >= GB_MOVING_RPM) {
@@ -343,13 +300,10 @@ static void header(const GbModel *m, GbFrame *f)
     f->status_tone = tone[link];
 }
 
-static void gear(const GbModel *m, const GbSession *s, uint32_t now, GbFrame *f)
+static void gear(const GbModel *m, uint32_t now, GbFrame *f)
 {
     static const char letter[3] = {'P', 'r', 'n'};
-    const GbRaw *speeds = &m->raw[GB_SPEEDS];
-    unsigned source, position;
-    unsigned lever = gb_lever(m, s, now, &source);
-    int latest = s->gear_ms == speeds->ok_ms && gb_fresh(m, GB_SPEEDS, now);
+    unsigned position, lever = gb_lever(m, now), drive = gb_drive_gear(m, now);
     f->gear = '-';
     f->gear_tone = GB_TONE_GHOST;
     f->lever = (uint8_t)lever;
@@ -357,25 +311,23 @@ static void gear(const GbModel *m, const GbSession *s, uint32_t now, GbFrame *f)
     if (lever <= GB_LEVER_N) {
         f->gear = letter[lever];
         f->gear_tone = GB_TONE_TEXT;
-    } else if (s->gear && (latest || since(now, s->gear_ms) <= GB_HOLD_MS)) {
-        f->gear = (char)('0' + s->gear);
+    } else if (drive) {
+        f->gear = (char)('0' + drive);
         f->gear_tone = GB_TONE_ACCENT;
     } else if (lever == GB_LEVER_D) {
         f->gear = 'd';
         f->gear_tone = GB_TONE_TEXT;
     }
-    /* DA27 answers but gives no lever: its value, or ? once it has been doubted. */
-    if (lever == GB_LEVER_NONE && gb_position(m, now, &position)) {
-        if (s->doubted & GB_DOUBT_POSITION) snprintf(f->mode, sizeof f->mode, "SEL ?");
-        else snprintf(f->mode, sizeof f->mode, "SEL %02X", position & 0xFFu);
-    }
+    /* DA27 answers but gives no lever: its value. */
+    if (lever == GB_LEVER_NONE && gb_position(m, now, &position))
+        snprintf(f->mode, sizeof f->mode, "SEL %02X", position & 0xFFu);
 }
 
-static uint8_t pill(const GbModel *m, unsigned read, uint32_t now, unsigned on_from)
+static uint8_t brake(const GbModel *m, uint32_t now)
 {
     unsigned v;
-    if (!gb_second_byte(m, read, now, &v)) return GB_PILL_UNKNOWN;
-    return v >= on_from ? GB_PILL_ON : GB_PILL_OFF;
+    if (!gb_second_byte(m, GB_BRAKE, now, &v)) return GB_PILL_UNKNOWN;
+    return v ? GB_PILL_ON : GB_PILL_OFF;
 }
 
 static void temperatures(const GbModel *m, const GbSession *s, uint32_t now, GbFrame *f)
@@ -447,25 +399,14 @@ static void lockup(const GbModel *m, uint32_t now, GbFrame *f)
     f->lockup_tone = tone;
 }
 
-static void shares(const GbModel *m, uint32_t now, GbFrame *f)
+static void gear_times(const GbModel *m, const GbSession *s, uint32_t now, GbFrame *f)
 {
-    static const char letter[3] = {'D', 'S', 'M'};
-    uint32_t t[3], sum;
-    unsigned i;
-    int valid = gb_times(m, now, t);
-    if (valid) {
-        /* Keep x 1000 within 32 bits. */
-        while (t[0] > 0x3FFFFFu || t[1] > 0x3FFFFFu || t[2] > 0x3FFFFFu)
-            for (i = 0; i < 3; ++i) t[i] >>= 1;
-        sum = t[0] + t[1] + t[2];
-        valid = sum != 0;
-        for (i = 0; valid && i < 3; ++i) f->share[i] = (uint16_t)((t[i] * 1000u + sum / 2u) / sum);
+    unsigned i, current = gb_drive_gear(m, now);
+    for (i = 0; i < GB_GEARS; ++i) {
+        gb_duration_text(s->gear_time_ms[i], f->gear_time[i], sizeof f->gear_time[i]);
+        f->gear_time_tone[i] = i + 1u == current ? GB_TONE_ACCENT : s->gear_time_ms[i] ? GB_TONE_TEXT : GB_TONE_GHOST;
     }
-    f->share_valid = (uint8_t)valid;
-    for (i = 0; i < 3; ++i) {
-        if (valid) snprintf(f->share_text[i], sizeof f->share_text[i], "%c %u%%", letter[i], (f->share[i] + 5u) / 10u);
-        else snprintf(f->share_text[i], sizeof f->share_text[i], "%c --", letter[i]);
-    }
+    snprintf(f->shifts, sizeof f->shifts, "%u", (unsigned)s->shifts);
 }
 
 static void hex(const uint8_t *b, unsigned size, char *out)
@@ -535,26 +476,21 @@ static void egs_gear_text(const GbModel *m, uint32_t now, char *text, unsigned s
     else if (d) snprintf(text, size, ", DA2E %02X%02X", d[0], d[1]);
 }
 
-static void sources(const GbModel *m, const GbSession *s, uint32_t now, GbFrame *f)
+static void sources(const GbModel *m, uint32_t now, GbFrame *f)
 {
     const GbScanInfo *scan = &m->scan;
-    unsigned source, ratio, g, at, i;
+    unsigned ratio, g, at, i;
     int turbine, output;
     char egs[16];
-    gb_lever(m, s, now, &source);
-    at = (unsigned)snprintf(f->lever_line, sizeof f->lever_line, "Lever from %s", gb_source_name(source));
-    if (s->doubted & GB_DOUBT_POSITION)
-        snprintf(f->lever_line + at, sizeof f->lever_line - at, ", doubted: DA27");
+    snprintf(f->lever_line, sizeof f->lever_line, "Lever from %s",
+             gb_lever(m, now) == GB_LEVER_NONE ? "none" : "DA27");
     egs_gear_text(m, now, egs, sizeof egs);
     if (!gb_speeds(m, now, &turbine, &output)) {
         snprintf(f->ratio_line, sizeof f->ratio_line, "Ratio --, no speeds%s", egs);
     } else if (!(ratio = gb_ratio_x1000(turbine, output))) {
         snprintf(f->ratio_line, sizeof f->ratio_line, "Ratio --%s, output %d rpm", egs, output);
-    } else if ((g = gb_gear_of(turbine, output)) != 0) {
-        snprintf(f->ratio_line, sizeof f->ratio_line, "Ratio %u.%03u = gear %u%s, output %d rpm", ratio / 1000u,
-                 ratio % 1000u, g, egs, output);
     } else {
-        snprintf(f->ratio_line, sizeof f->ratio_line, "Ratio %u.%03u, no gear%s, output %d rpm", ratio / 1000u,
+        snprintf(f->ratio_line, sizeof f->ratio_line, "Ratio %u.%03u%s, output %d rpm", ratio / 1000u,
                  ratio % 1000u, egs, output);
     }
 
@@ -598,13 +534,12 @@ void gb_frame(const GbModel *m, const GbSession *s, uint32_t now, GbFrame *f)
 {
     memset(f, 0, sizeof *f);
     header(m, f);
-    gear(m, s, now, f);
-    f->kickdown = pill(m, GB_KICKDOWN, now, KICKDOWN_ON);
-    f->brake = pill(m, GB_BRAKE, now, 1u);
+    gear(m, now, f);
+    f->brake = brake(m, now);
     temperatures(m, s, now, f);
     speeds(m, s, now, f);
     lockup(m, now, f);
-    shares(m, now, f);
+    gear_times(m, s, now, f);
     rows(m, now, f);
-    sources(m, s, now, f);
+    sources(m, now, f);
 }

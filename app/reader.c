@@ -11,31 +11,28 @@
 #define SLICE_MS 100u
 #define LOG_CHANGES_MAX 600u    /* status changes logged per process */
 #define LOG_GEAR_MAX 300u       /* gear: lines per process */
-#define LOG_PROBE_MAX 600u      /* probe: lines per process */
 #define LOG_TRACE_MAX 3000u     /* trace: lines per process */
 #define LOG_SCAN_MAX 3000u      /* scan: lines about single DIDs, per process */
 #define LOG_HEX_MAX 24u
 #define TRACE_MIN_MS 1000u      /* at most one trace line a second */
 #define TRACE_BEAT_MS 10000u    /* and one at least every 10 s, even without a change */
-#define MUTE_READS 20u          /* a probe that changes on most of this many reads is not logged further */
-#define STEADY_MS 1000u         /* the ratio stays on one gear this long before samples count */
+#define STEADY_MS 1000u         /* the EGS stays in one gear this long before samples count */
 #define PENDING_MAX 32u
 #define SCAN_FIND_STEP 8u       /* scan reads per cycle while finding */
 #define SCAN_WATCH_STEP 4u      /* and while watching */
 
 enum { ASK_ANSWER, ASK_SILENT, ASK_ABORT };
-enum { ECU_EGS = 1, ECU_DDE = 2, ECU_HU = 4, ECU_OTHER = 8 };
+enum { ECU_EGS = 1, ECU_DDE = 2, ECU_OTHER = 4 };
 enum { CMD_NONE, CMD_START, CMD_STOP };
 
 static const uint32_t backoff_ms[] = {1000u, 2000u, 5000u};
 #define BACKOFF_STEPS (sizeof backoff_ms / sizeof backoff_ms[0])
 
-/* Order of the reads within a cycle: what the gear needs comes first, the guesses last. */
-static const uint8_t order[GB_READS] = {GB_POSITION, GB_EGS_GEAR, GB_SPEEDS, GB_LOCKUP,    GB_ENGINE,
-                                        GB_EGS_ENGINE, GB_KICKDOWN, GB_BRAKE, GB_ATF,     GB_OIL,
-                                        GB_TIMES,    GB_EGS_IDENT, GB_DDE_GEAR, GB_DDE_GEAR_INT, GB_HU_GEAR};
+/* Order of the reads within a cycle: what the gear needs comes first. */
+static const uint8_t order[GB_READS] = {GB_POSITION, GB_EGS_GEAR, GB_SPEEDS, GB_LOCKUP, GB_ENGINE,
+                                        GB_EGS_ENGINE, GB_BRAKE, GB_ATF, GB_OIL, GB_EGS_IDENT};
 
-static const char *const period_name[] = {"every cycle", "every second cycle", "every 5 s", "every 60 s", "once"};
+static const char *const period_name[] = {"every cycle", "every second cycle", "every 5 s", "once"};
 static const char *const scan_state_name[] = {"idle", "find", "watch", "stop"};
 
 /* Shared with the app thread, under cfw_lock. */
@@ -53,13 +50,13 @@ static struct Job {
     unsigned shown, cycle, backoff;
     uint8_t asked[GB_READS];    /* asked since the full screen appeared */
     uint8_t defined;            /* the dynamic DID holds the engine rpm */
-    uint8_t answered, abort_link, speeds_asked;
-    uint8_t answered_ecu, silent_ecu; /* ECU_* bits, this cycle */
+    uint8_t answered, abort_link, gear_asked;
+    uint8_t silent_ecu;         /* ECU_* bits, this cycle */
     char lever[40];             /* DA27 and DA2E as last logged */
     CfwCarReply reply;
 } job;
 
-/* A reply that waits for the next speed reply before it counts for the gear it was read in. */
+/* A reply that waits for the next DA2E reply before it counts for the gear it was read in. */
 typedef struct Pending {
     uint8_t ecu, gear, size;
     uint16_t did;
@@ -75,8 +72,8 @@ static struct {
     uint32_t scan_ms;           /* start of the scan */
     Pending pending[PENDING_MAX];
     unsigned pendings;
-    unsigned ratio_gear, stable; /* gear of the last speed reply; the same once held STEADY_MS, else 0 */
-    uint32_t ratio_since;
+    unsigned gear, stable;      /* DA2E gear in D of the last DA2E reply; the same once held STEADY_MS, else 0 */
+    uint32_t gear_since;
     uint16_t steady[MATCH_GEARS];
     MatchCand cand[GB_CANDIDATES];
     unsigned cands;
@@ -84,11 +81,8 @@ static struct {
 
 /* For the whole process. */
 static struct {
-    uint8_t first[GB_READS], gone[GB_READS], listed;
-    unsigned changes, gears, probes, traces, scans;
-    uint8_t probe_size[GB_READS], probe_muted[GB_READS];
-    uint8_t probe_last[GB_READS][MATCH_BYTES];
-    uint16_t probe_reads[GB_READS], probe_changes[GB_READS];
+    uint8_t first[GB_READS], listed;
+    unsigned changes, gears, traces, scans;
     char trace[400];
     uint32_t trace_ms;
     uint8_t traced;
@@ -118,17 +112,7 @@ static unsigned ecu_bit(unsigned ecu)
 {
     if (ecu == EGS_ADDRESS) return ECU_EGS;
     if (ecu == GB_DDE) return ECU_DDE;
-    if (ecu == HU_ADDRESS) return ECU_HU;
     return ECU_OTHER;
-}
-
-/* Another read that is not a guess goes to the same control unit. */
-static int has_other(unsigned i)
-{
-    unsigned k;
-    for (k = 0; k < GB_READS; ++k)
-        if (k != i && !gb_reads[k].probe && gb_reads[k].ecu == gb_reads[i].ecu) return 1;
-    return 0;
 }
 
 static unsigned did_of(const uint8_t *b)
@@ -136,11 +120,11 @@ static unsigned did_of(const uint8_t *b)
     return (unsigned)b[1] << 8 | b[2];
 }
 
-/* The search for a gear byte follows every read but the speeds it is measured by, the two engine rpms and the
- * identification. */
+/* The search for a gear byte follows every read but the gear it is measured by (DA2E), the speeds, the two engine
+ * rpms and the identification. */
 static int matched(unsigned i)
 {
-    return i != GB_SPEEDS && i != GB_ENGINE && i != GB_EGS_ENGINE && i != GB_EGS_IDENT;
+    return i != GB_EGS_GEAR && i != GB_SPEEDS && i != GB_ENGINE && i != GB_EGS_ENGINE && i != GB_EGS_IDENT;
 }
 
 static void scan_info(GbScanInfo *s)
@@ -175,7 +159,6 @@ static int due(const struct Job *j, unsigned i, uint32_t now)
     switch (gb_reads[i].period) {
     case GB_ALTERNATE: return j->cycle & 1u;
     case GB_SLOW: return (uint32_t)(now - r->asked_ms) >= GB_SLOW_PERIOD_MS;
-    case GB_RARE: return (uint32_t)(now - r->asked_ms) >= GB_RARE_PERIOD_MS;
     default: return 1;
     }
 }
@@ -210,9 +193,8 @@ static void log_list(void)
     if (told.listed) return;
     told.listed = 1;
     for (i = 0; i < GB_READS; ++i)
-        cfw_log("read: %s, %02X 22 %04X, %u bytes, %s%s", gb_reads[i].name, gb_reads[i].ecu & 0xFFu,
-                gb_reads[i].did & 0xFFFFu, gb_reads[i].size & 0xFFu, period_name[gb_reads[i].period],
-                gb_reads[i].probe ? ", guess" : "");
+        cfw_log("read: %s, %02X 22 %04X, %u bytes, %s", gb_reads[i].name, gb_reads[i].ecu & 0xFFu,
+                gb_reads[i].did & 0xFFFFu, gb_reads[i].size & 0xFFu, period_name[gb_reads[i].period]);
 }
 
 static void log_change(unsigned i, const GbRaw *r, unsigned old_status, unsigned old_nrc, const CfwCarReply *reply)
@@ -246,31 +228,6 @@ static void log_first(unsigned i, const uint8_t *request, unsigned size, const C
     hex(request, size, req, sizeof req);
     hex(reply->bytes, reply->size < LOG_HEX_MAX ? reply->size : LOG_HEX_MAX, bytes, sizeof bytes);
     cfw_log("%s: %02X %s -> %s", gb_reads[i].name, gb_reads[i].ecu & 0xFFu, req, bytes);
-}
-
-/* A guess changed value: logged with the gear of the speeds and the lever, until it changes on most reads. */
-static void log_probe(const struct Job *j, unsigned i, uint32_t now)
-{
-    const GbRaw *r = &j->m.raw[i];
-    unsigned n = r->size < MATCH_BYTES ? r->size : MATCH_BYTES;
-    char data[2 * MATCH_BYTES + 1], lever[40];
-    if (told.probe_muted[i]) return;
-    if (told.probe_reads[i] < 0xFFFFu) ++told.probe_reads[i];
-    if (told.probe_size[i] == n && !memcmp(told.probe_last[i], r->data, n)) return;
-    if (told.probe_changes[i] < 0xFFFFu) ++told.probe_changes[i];
-    memcpy(told.probe_last[i], r->data, n);
-    told.probe_size[i] = (uint8_t)n;
-    if (told.probe_reads[i] >= MUTE_READS && (uint32_t)told.probe_changes[i] * 2u > told.probe_reads[i]) {
-        told.probe_muted[i] = 1;
-        cfw_log("probe: %s changed on %u of %u reads: no longer logged", gb_reads[i].name,
-                (unsigned)told.probe_changes[i], (unsigned)told.probe_reads[i]);
-        return;
-    }
-    if (!capped(&told.probes, LOG_PROBE_MAX, "probe")) return;
-    hex(r->data, n, data, sizeof data);
-    lever_text(j, lever, sizeof lever);
-    cfw_log("probe: %s %s t %lu ratio gear %u steady %u %s", gb_reads[i].name, data, (unsigned long)now,
-            hunt.ratio_gear, hunt.stable, lever);
 }
 
 static void set_link(struct Job *j, unsigned link, const CfwCarReply *reply)
@@ -334,22 +291,20 @@ static void queue(unsigned ecu, unsigned did, const uint8_t *data, unsigned size
     memcpy(p->data, data, p->size);
 }
 
-/* A speed reply, or none (ok 0). The replies read since the last one count for its gear when the gear held. */
-static void speeds_done(struct Job *j, int ok, uint32_t now)
+/* A DA2E reply, or none (ok 0). The replies read since the last one count for its gear when the gear held. */
+static void gear_done(struct Job *j, int ok, uint32_t now)
 {
     unsigned gear, i, committed = 0;
-    int turbine, output;
-    if (!ok || !gb_speeds(&j->m, now, &turbine, &output)) {
+    if (!ok || !(gear = gb_drive_gear(&j->m, now))) {
         hunt.pendings = 0;
-        hunt.ratio_gear = hunt.stable = 0;
+        hunt.gear = hunt.stable = 0;
         return;
     }
-    gear = gb_gear_of(turbine, output);
-    if (gear != hunt.ratio_gear) {
-        hunt.ratio_gear = gear;
-        hunt.ratio_since = now;
+    if (gear != hunt.gear) {
+        hunt.gear = gear;
+        hunt.gear_since = now;
     }
-    hunt.stable = gear && (uint32_t)(now - hunt.ratio_since) >= STEADY_MS ? gear : 0;
+    hunt.stable = (uint32_t)(now - hunt.gear_since) >= STEADY_MS ? gear : 0;
     for (i = 0; i < hunt.pendings; ++i) {
         const Pending *p = &hunt.pending[i];
         if (!hunt.stable || (unsigned)p->gear != hunt.stable) continue;
@@ -369,7 +324,7 @@ static int ask(struct Job *j, unsigned i)
     const GbReadInfo *info = &gb_reads[i];
     GbRaw *r = &j->m.raw[i];
     CfwCarReply *reply = &j->reply;
-    unsigned old_status = r->status, old_nrc = r->nrc, tries, bit = ecu_bit(info->ecu);
+    unsigned old_status = r->status, old_nrc = r->nrc, tries;
     int outcome = ASK_ANSWER, fresh = 0;
     uint32_t now = 0;
 
@@ -413,7 +368,6 @@ static int ask(struct Job *j, unsigned i)
         j->asked[i] = 1;
 
         if (rc == 0) {
-            j->answered_ecu = (uint8_t)(j->answered_ecu | bit);
             if (reply->size >= 3u + info->size && reply->bytes[0] == 0x62 && did_of(reply->bytes) == expect) {
                 unsigned size = reply->size - 3u;
                 if (size > GB_DATA_MAX) size = GB_DATA_MAX;
@@ -436,7 +390,6 @@ static int ask(struct Job *j, unsigned i)
             }
             if (info->ecu == EGS_ADDRESS) j->answered = 1;
         } else if (rc == 1) {
-            j->answered_ecu = (uint8_t)(j->answered_ecu | bit);
             ++r->fail;
             r->nrc = (uint8_t)reply->nrc;
             r->status = gb_unsupported(reply->nrc) ? GB_OFF : GB_NRC;
@@ -454,26 +407,13 @@ static int ask(struct Job *j, unsigned i)
             if (info->ecu == EGS_ADDRESS) j->answered = 1;
         } else if (rc == 2) {
             ++r->fail;
-            if (info->probe && ((j->answered_ecu & bit) || !has_other(i))) {
-                /* The control unit is there, or nothing else is asked of it: this read only is missing. */
-                r->status = GB_OFF;
-                r->nrc = 0;
-                told.gone[i] = 1;
-                cfw_log("%s: no answer, not asked again", info->name);
-            } else {
-                r->status = GB_SILENT;
-                if (dynamic) j->defined = 0; /* the DDE may have restarted: its dynamic DIDs are gone */
-                outcome = ASK_SILENT;
-            }
+            r->status = GB_SILENT;
+            if (dynamic) j->defined = 0; /* the DDE may have restarted: its dynamic DIDs are gone */
+            outcome = ASK_SILENT;
         } else {
             ++r->fail;
             if (dynamic) j->defined = 0;
-            if (info->probe && reply->nrc == CFW_CAR_NO_SERVICE) {
-                r->status = GB_OFF;
-                r->nrc = 0;
-                cfw_log("%s: refused by CFW (%.*s)", info->name, (int)(reply->size < 80u ? reply->size : 80u),
-                        (const char *)reply->bytes);
-            } else if (reply->nrc == CFW_CAR_NO_SERVICE || reply->nrc >= CFW_CAR_OPEN) {
+            if (reply->nrc == CFW_CAR_NO_SERVICE || reply->nrc >= CFW_CAR_OPEN) {
                 r->status = GB_NO_CAR;
                 j->abort_link = reply->nrc == CFW_CAR_NO_SERVICE ? GB_LINK_NO_SERVICE : GB_LINK_NO_CAR;
                 outcome = ASK_ABORT;
@@ -493,13 +433,10 @@ static int ask(struct Job *j, unsigned i)
         break;
     }
     log_change(i, r, old_status, old_nrc, reply);
-    if (fresh) {
-        if (matched(i)) queue(info->ecu, info->did, r->data, r->size);
-        if (info->probe) log_probe(j, i, now);
-    }
-    if (i == GB_SPEEDS) {
-        j->speeds_asked = 1;
-        speeds_done(j, fresh, now);
+    if (fresh && matched(i)) queue(info->ecu, info->did, r->data, r->size);
+    if (i == GB_EGS_GEAR) {
+        j->gear_asked = 1;
+        gear_done(j, fresh, now);
     }
     publish(j);
     return outcome;
@@ -518,8 +455,8 @@ static void log_lever(struct Job *j, uint32_t now)
     if (!capped(&told.gears, LOG_GEAR_MAX, "gear")) return;
     if (gb_speeds(&j->m, now, &turbine, &output)) {
         unsigned ratio = gb_ratio_x1000(turbine, output);
-        cfw_log("gear: DA27 %s DA2E %s turbine %d output %d ratio %u.%03u gear %u", pos, gear, turbine, output,
-                ratio / 1000u, ratio % 1000u, gb_gear_of(turbine, output));
+        cfw_log("gear: DA27 %s DA2E %s turbine %d output %d ratio %u.%03u", pos, gear, turbine, output,
+                ratio / 1000u, ratio % 1000u);
     } else {
         cfw_log("gear: DA27 %s DA2E %s no speeds", pos, gear);
     }
@@ -529,37 +466,32 @@ static void log_lever(struct Job *j, uint32_t now)
 static void trace(const struct Job *j, uint32_t now)
 {
     static const char *const links[] = {"start", "ok", "silent", "nocar", "noservice"};
-    char lever[40], speeds[32], ratio[24], engine[12], egs[12], lockup[12], kickdown[12], brake[12], atf[12],
-        g1[12], g2[12], cic[12], body[sizeof told.trace];
+    char lever[40], speeds[32], ratio[16], engine[12], egs[12], lockup[12], brake[12], atf[12],
+        body[sizeof told.trace];
     int turbine, output, rpm;
     if (told.traced && (uint32_t)(now - told.trace_ms) < TRACE_MIN_MS) return;
     lever_text(j, lever, sizeof lever);
     if (gb_speeds(&j->m, now, &turbine, &output)) {
         unsigned r = gb_ratio_x1000(turbine, output);
         snprintf(speeds, sizeof speeds, "tur %d out %d", turbine, output);
-        if (r) snprintf(ratio, sizeof ratio, "r %u.%03u g %u", r / 1000u, r % 1000u, gb_gear_of(turbine, output));
-        else snprintf(ratio, sizeof ratio, "r -- g 0");
+        if (r) snprintf(ratio, sizeof ratio, "r %u.%03u", r / 1000u, r % 1000u);
+        else snprintf(ratio, sizeof ratio, "r --");
     } else {
         char raw[12];
         brief(j, GB_SPEEDS, raw, sizeof raw);
         snprintf(speeds, sizeof speeds, "spd %s", raw);
-        snprintf(ratio, sizeof ratio, "r -- g 0");
+        snprintf(ratio, sizeof ratio, "r --");
     }
     if (gb_engine_rpm(&j->m, now, &rpm)) snprintf(engine, sizeof engine, "%d", rpm);
     else brief(j, GB_ENGINE, engine, sizeof engine);
     if (gb_egs_rpm(&j->m, now, &rpm)) snprintf(egs, sizeof egs, "%d", rpm);
     else brief(j, GB_EGS_ENGINE, egs, sizeof egs);
     brief(j, GB_LOCKUP, lockup, sizeof lockup);
-    brief(j, GB_KICKDOWN, kickdown, sizeof kickdown);
     brief(j, GB_BRAKE, brake, sizeof brake);
     brief(j, GB_ATF, atf, sizeof atf);
-    brief(j, GB_DDE_GEAR, g1, sizeof g1);
-    brief(j, GB_DDE_GEAR_INT, g2, sizeof g2);
-    brief(j, GB_HU_GEAR, cic, sizeof cic);
-    snprintf(body, sizeof body,
-             "link %s %s %s %s steady %u eng %s egs %s lu %s kd %s br %s atf %s 5881 %s 564F %s cic %s scan %s",
+    snprintf(body, sizeof body, "link %s %s %s %s steady %u eng %s egs %s lu %s br %s atf %s scan %s",
              links[j->m.link <= GB_LINK_NO_SERVICE ? j->m.link : 0], lever, speeds, ratio, hunt.stable, engine,
-             egs, lockup, kickdown, brake, atf, g1, g2, cic, scan_state_name[hunt.scan.state & 3u]);
+             egs, lockup, brake, atf, scan_state_name[hunt.scan.state & 3u]);
     if (told.traced && !strcmp(body, told.trace) && (uint32_t)(now - told.trace_ms) < TRACE_BEAT_MS) return;
     memcpy(told.trace, body, sizeof body);
     told.trace_ms = now;
@@ -621,7 +553,7 @@ static void log_scan(const struct Job *j, unsigned did, unsigned flags, unsigned
                 d ? (unsigned)d->reads : 0u);
     } else if (flags & SCAN_CHANGED) {
         lever_text(j, lever, sizeof lever);
-        cfw_log("scan: %04X %s t %lu ratio gear %u steady %u %s", did, bytes, (unsigned long)now, hunt.ratio_gear,
+        cfw_log("scan: %04X %s t %lu gear %u steady %u %s", did, bytes, (unsigned long)now, hunt.gear,
                 hunt.stable, lever);
     }
 }
@@ -704,8 +636,8 @@ static int cycle(struct Job *j)
     unsigned n, link;
     uint32_t now;
     ++j->cycle;
-    j->answered = j->abort_link = j->speeds_asked = 0;
-    j->answered_ecu = j->silent_ecu = 0;
+    j->answered = j->abort_link = j->gear_asked = 0;
+    j->silent_ecu = 0;
     for (n = 0; n < GB_READS; ++n) {
         unsigned i = order[n], bit = ecu_bit(gb_reads[i].ecu);
         int outcome;
@@ -716,7 +648,7 @@ static int cycle(struct Job *j)
         if (outcome == ASK_ABORT) break;
         if (outcome == ASK_SILENT) j->silent_ecu = (uint8_t)(j->silent_ecu | bit);
     }
-    if (!j->speeds_asked) speeds_done(j, 0, cfw_time_ms());
+    if (!j->gear_asked) gear_done(j, 0, cfw_time_ms());
     if (!j->abort_link && j->answered && !(j->silent_ecu & ECU_EGS) &&
         (hunt.scan.state == SCAN_FIND || hunt.scan.state == SCAN_WATCH))
         scan_step(j);
@@ -749,13 +681,13 @@ static void nap(const struct Job *j, uint32_t ms)
     }
 }
 
-/* The full screen appeared: refused reads are tried again, the rare ones are due. */
+/* The full screen appeared: refused reads are tried again. */
 static void reopen(struct Job *j, unsigned shown)
 {
     unsigned i;
     j->shown = shown;
     for (i = 0; i < GB_READS; ++i) {
-        if (j->m.raw[i].status == GB_OFF && !told.gone[i]) j->m.raw[i].status = GB_NOT_ASKED;
+        if (j->m.raw[i].status == GB_OFF) j->m.raw[i].status = GB_NOT_ASKED;
         j->asked[i] = 0;
     }
     j->m.engine_method = GB_ENGINE_DIRECT;
@@ -763,7 +695,7 @@ static void reopen(struct Job *j, unsigned shown)
     j->backoff = 0;
     j->lever[0] = 0;
     hunt.pendings = 0;
-    hunt.ratio_gear = hunt.stable = 0;
+    hunt.gear = hunt.stable = 0;
     publish(j);
 }
 

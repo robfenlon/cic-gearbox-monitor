@@ -24,28 +24,30 @@
 static const uint32_t tones[] = {TEXT, MUTED, DIM, ACCENT, GREEN, AMBER, RED, BLUE};
 
 typedef struct Geo {
-    int gear_w, atf_w, digit_w, digit_h, digit_t, meter, lever_x, lever_step, status_x, share_x, share_step;
+    int gear_w, atf_w, digit_w, digit_h, digit_t, meter, lever_x, lever_step, status_x, time_x, time_step;
     int col[6], col_w[6];
 } Geo;
 
 static const Geo geos[2] = {
-    {220, 260, 104, 176, 18, 224, 16, 30, 300, 96, 84,
+    {220, 260, 104, 176, 18, 224, 16, 30, 300, 128, 66,
      {14, 156, 240, 356, 434, 488}, {140, 82, 114, 72, 52, 272}},
-    {300, 420, 140, 200, 22, 264, 24, 44, 480, 120, 110,
+    {300, 420, 140, 200, 22, 264, 24, 44, 480, 180, 110,
      {20, 200, 352, 552, 662, 762}, {178, 150, 198, 108, 98, 470}},
 };
 
+#define SHIFTS_W 88
+
 static struct View {
     const Geo *g;
-    int width, page, fresh, share_w;
+    int width, page, fresh;
     lv_obj_t *screen, *main, *raw, *src;
     lv_obj_t *status_dot, *status, *page_label;
-    lv_obj_t *seg[7], *lever[4], *mode, *mode_text, *kickdown, *kickdown_text, *brake, *brake_text;
+    lv_obj_t *seg[7], *lever[4], *mode, *mode_text, *brake, *brake_text;
     lv_obj_t *meter, *atf, *atf_unit, *atf_max, *oil;
     lv_meter_indicator_t *needle;
     lv_obj_t *caption[4], *rpm[4], *bar[4];
     lv_obj_t *lockup, *lockup_text;
-    lv_obj_t *share_text[3], *share_track, *share_seg[3];
+    lv_obj_t *gear_number[GB_GEARS], *gear_time[GB_GEARS], *shifts;
     lv_obj_t *row[GB_READS][6];
     lv_obj_t *method;
     lv_obj_t *lever_line, *ratio_line, *scan_line, *steady_line, *cand[GB_CANDIDATES];
@@ -119,7 +121,7 @@ static void build_gear(lv_obj_t *parent, int x)
     int w = g->digit_w, h = g->digit_h, t = g->digit_t, gap = 2;
     int dx = (g->gear_w - w) / 2, dy = 40, side = (h - 3 * t) / 2 - 2 * gap, across = w - 2 * t - 2 * gap;
     int ly = dy + h + 18, mx = g->lever_x + 4 * g->lever_step + 6, mw = g->gear_w - mx - 12;
-    int pw = (g->gear_w - 32 - 10) / 2, py = PANEL_H - 16 - 34, i;
+    int pw = g->gear_w - 32, py = PANEL_H - 16 - 34, i;
     lv_obj_t *p = panel(parent, x, 0, g->gear_w, PANEL_H);
 
     text(p, 16, 12, 0, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "GEAR");
@@ -138,9 +140,7 @@ static void build_gear(lv_obj_t *parent, int x)
     v.mode_text = text(v.mode, 0, 5, mw, &lv_font_montserrat_14, TEXT, LV_TEXT_ALIGN_CENTER, "");
     lv_obj_add_flag(v.mode, LV_OBJ_FLAG_HIDDEN);
 
-    v.kickdown = box(p, 16, py, pw, 34, PANEL2, 17);
-    v.kickdown_text = text(v.kickdown, 0, 9, pw, &lv_font_montserrat_14, DIM, LV_TEXT_ALIGN_CENTER, "KICKDOWN");
-    v.brake = box(p, 16 + pw + 10, py, pw, 34, PANEL2, 17);
+    v.brake = box(p, 16, py, pw, 34, PANEL2, 17);
     v.brake_text = text(v.brake, 0, 9, pw, &lv_font_montserrat_14, DIM, LV_TEXT_ALIGN_CENTER, "BRAKE");
 }
 
@@ -221,23 +221,21 @@ static void build_rpm(lv_obj_t *parent, int x, int w)
     v.lockup_text = text(v.lockup, 0, 7, w - 32, &lv_font_montserrat_14, DIM, LV_TEXT_ALIGN_CENTER, "--");
 }
 
-static void build_shares(lv_obj_t *parent)
+static void build_gear_times(lv_obj_t *parent)
 {
-    static const uint32_t colors[3] = {ACCENT, AMBER, BLUE};
+    static const char *const numbers[GB_GEARS] = {"1", "2", "3", "4", "5", "6", "7", "8"};
     const Geo *g = v.g;
-    int w = v.width - 32, bx = g->share_x + 3 * g->share_step + 8, i;
+    int w = v.width - 32, i;
     lv_obj_t *p = panel(parent, 16, PANEL_H + 12, w, 56);
 
-    text(p, 16, 20, 0, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "TIME IN");
-    for (i = 0; i < 3; ++i)
-        v.share_text[i] = text(p, g->share_x + i * g->share_step, 15, g->share_step, &lv_font_montserrat_20, MUTED,
-                               LV_TEXT_ALIGN_LEFT, "");
-    v.share_w = w - bx - 16;
-    v.share_track = box(p, bx, 20, v.share_w, 14, SEG_OFF, 2);
-    for (i = 0; i < 3; ++i) {
-        v.share_seg[i] = box(v.share_track, 0, 0, 1, 14, colors[i], 0);
-        lv_obj_add_flag(v.share_seg[i], LV_OBJ_FLAG_HIDDEN);
+    text(p, 16, 20, 0, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "TIME IN GEAR");
+    for (i = 0; i < (int)GB_GEARS; ++i) {
+        int x = g->time_x + i * g->time_step;
+        v.gear_number[i] = text(p, x, 5, g->time_step, &lv_font_montserrat_14, DIM, LV_TEXT_ALIGN_CENTER, numbers[i]);
+        v.gear_time[i] = text(p, x, 24, g->time_step, &lv_font_montserrat_20, DIM, LV_TEXT_ALIGN_CENTER, "");
     }
+    text(p, w - 16 - SHIFTS_W, 5, SHIFTS_W, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_RIGHT, "SHIFTS");
+    v.shifts = text(p, w - 16 - SHIFTS_W, 24, SHIFTS_W, &lv_font_montserrat_20, TEXT, LV_TEXT_ALIGN_RIGHT, "");
 }
 
 /* A page with the reads from to to - 1 as rows; returns its panel. */
@@ -272,7 +270,7 @@ static void build_raw(void)
     int x = v.g->col[0], w = v.width - 64;
     v.method = text(p, x, 346, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "");
     text(p, x, 372, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT,
-         "Turn: page    Push on page 1: reset maxima    Back: close");
+         "Turn: page    Push on page 1: reset journey and maxima    Back: close");
 }
 
 static void build_sources(void)
@@ -311,7 +309,7 @@ int view_build(int width, int height, int page)
     build_gear(v.main, 16);
     build_atf(v.main, 32 + v.g->gear_w);
     build_rpm(v.main, 48 + v.g->gear_w + v.g->atf_w, rpm_w);
-    build_shares(v.main);
+    build_gear_times(v.main);
     build_raw();
     build_sources();
 
@@ -378,7 +376,6 @@ static void apply_main(const GbFrame *f)
             lv_obj_clear_flag(v.mode, LV_OBJ_FLAG_HIDDEN);
         }
     }
-    if (CHANGED(kickdown)) set_pill(v.kickdown, v.kickdown_text, f->kickdown, AMBER);
     if (CHANGED(brake)) set_pill(v.brake, v.brake_text, f->brake, RED);
 
     if (TEXT_CHANGED(atf) || CHANGED(atf_tone)) {
@@ -400,24 +397,14 @@ static void apply_main(const GbFrame *f)
     if (TEXT_CHANGED(slip_caption)) lv_label_set_text(v.caption[3], f->slip_caption);
     if (TEXT_CHANGED(lockup) || CHANGED(lockup_tone)) set_text(v.lockup_text, f->lockup, tones[f->lockup_tone]);
 
-    if (CHANGED(share) || CHANGED(share_valid)) {
-        int x = 0;
-        for (i = 0; i < 3; ++i) {
-            int w = f->share_valid ? (int)f->share[i] * v.share_w / 1000 : 0;
-            if (f->share_valid && i == 2) w = v.share_w - x;
-            if (w <= 0) {
-                lv_obj_add_flag(v.share_seg[i], LV_OBJ_FLAG_HIDDEN);
-                continue;
-            }
-            lv_obj_set_pos(v.share_seg[i], x, 0);
-            lv_obj_set_width(v.share_seg[i], w);
-            lv_obj_clear_flag(v.share_seg[i], LV_OBJ_FLAG_HIDDEN);
-            x += w;
-        }
+    for (i = 0; i < GB_GEARS; ++i) {
+        unsigned tone = f->gear_time_tone[i];
+        if (!TEXT_CHANGED(gear_time[i]) && !CHANGED(gear_time_tone[i])) continue;
+        set_text(v.gear_time[i], f->gear_time[i], tones[tone]);
+        lv_obj_set_style_text_color(v.gear_number[i],
+                                    rgb(tone == GB_TONE_ACCENT ? ACCENT : tone == GB_TONE_GHOST ? DIM : MUTED), 0);
     }
-    for (i = 0; i < 3; ++i)
-        if (TEXT_CHANGED(share_text[i]) || CHANGED(share_valid))
-            set_text(v.share_text[i], f->share_text[i], f->share_valid ? TEXT : DIM);
+    if (TEXT_CHANGED(shifts)) lv_label_set_text(v.shifts, f->shifts);
 }
 
 static void apply_rows(const GbFrame *f, unsigned from, unsigned to)

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0
+
+From the car test of 0.2.1 in the same 2010 F10: DA2E followed the gear from 1st to 8th, more reliably than the gear
+from the speed ratio. Kickdown, the D, S and M times and the gear reads of the DDE and the CIC did not work.
+
+- In D, the gear digit on page 1 now comes from DA2E, the gear that the EGS has engaged. The gear from the speed ratio,
+  its 1 s hold and the doubt rule for DA27 (`SEL ?`) are gone. Without a fresh DA2E gear the digit shows `d`.
+- New strip at the bottom of page 1: the time of the journey in each gear from 1 to 8, as `m:ss` (`XhMM` from an
+  hour), and the count of gear changes (`SHIFTS`). The time counts in D while the app reads. Pressing the controller
+  on page 1 logs the journey in a `journey:` line and starts a new one, with the session maxima.
+- Removed: the KICKDOWN light (DA1F), the time in D, S and M (DA37), and the DDE gear (DDE `22 5881`), DDE gear int
+  (DDE `22 564F`) and CIC gear (`22 D031` at address 63) reads, with their `probe:` and `lever:` log lines. The BRAKE
+  light now fills the width of the gear panel.
+- Page 3 shows the ratio without a gear. `Steady cycles by gear` and the matcher now use the DA2E gear in D, held for
+  1 s. The EGS scan skips the 8 DIDs that the app reads anyway.
+- Log: `gear:` lines no longer end with the gear from the ratio. `trace:` lines no longer show kickdown or the three
+  guesses.
+
 ## 0.2.1
 
 From the first car test of 0.2.0, in a 2010 F10 with an N57 diesel (EGS SGBD index 0F14B0).

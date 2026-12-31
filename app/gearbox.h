@@ -9,16 +9,12 @@
 #include "scan.h"
 
 /* The first GB_MAIN_READS show on the raw page, the others on the gear sources page. */
-enum { GB_POSITION, GB_SPEEDS, GB_ENGINE, GB_LOCKUP, GB_KICKDOWN, GB_BRAKE, GB_ATF, GB_OIL, GB_TIMES,
-       GB_EGS_GEAR, GB_EGS_ENGINE, GB_DDE_GEAR, GB_DDE_GEAR_INT, GB_HU_GEAR, GB_EGS_IDENT, GB_READS };
+enum { GB_POSITION, GB_SPEEDS, GB_ENGINE, GB_LOCKUP, GB_BRAKE, GB_ATF, GB_OIL, GB_EGS_GEAR, GB_EGS_ENGINE,
+       GB_EGS_IDENT, GB_READS };
 #define GB_MAIN_READS GB_EGS_GEAR
 
 /* How often a read is asked. GB_ONCE: until it is answered, again after GB_ONCE_RETRY_MS. */
-enum { GB_EVERY, GB_ALTERNATE, GB_SLOW, GB_RARE, GB_ONCE };
-
-/* Where the lever position comes from: DA27, or nowhere. */
-enum { GB_SOURCE_NONE, GB_SOURCE_POSITION };
-#define GB_DOUBT_POSITION (1u << GB_SOURCE_POSITION)
+enum { GB_EVERY, GB_ALTERNATE, GB_SLOW, GB_ONCE };
 
 /* Result of the last attempt of a read. */
 enum { GB_NOT_ASKED, GB_OK, GB_NRC, GB_SILENT, GB_BAD, GB_OFF, GB_NO_CAR };
@@ -36,7 +32,7 @@ enum { GB_TONE_TEXT, GB_TONE_MUTED, GB_TONE_GHOST, GB_TONE_ACCENT, GB_TONE_GREEN
 /* Lit letter of the P R N D strip. */
 enum { GB_LEVER_P, GB_LEVER_R, GB_LEVER_N, GB_LEVER_D, GB_LEVER_NONE };
 
-/* Kickdown and brake pills. */
+/* Brake pill. */
 enum { GB_PILL_OFF, GB_PILL_ON, GB_PILL_UNKNOWN };
 
 #define GB_DDE 0x12u
@@ -44,15 +40,11 @@ enum { GB_PILL_OFF, GB_PILL_ON, GB_PILL_UNKNOWN };
 #define GB_HEX_SHOWN 12u               /* data bytes shown on the raw page */
 #define GB_FAST_AGE_MS 3000u           /* values read every cycle or every second cycle */
 #define GB_SLOW_AGE_MS 15000u          /* temperatures */
-#define GB_RARE_AGE_MS 180000u         /* time in D, S and M */
 #define GB_SLOW_PERIOD_MS 5000u
-#define GB_RARE_PERIOD_MS 60000u
 #define GB_ONCE_RETRY_MS 60000u
-#define GB_HOLD_MS 1000u               /* a gear stays on screen this long without a new match, as during a shift */
-#define GB_MOVING_RPM 100              /* output shaft rpm below which no gear is worked out */
-#define GB_DOUBT_RPM 300               /* output shaft rpm at which P cannot be true */
-#define GB_DOUBT_REPLIES 3u            /* speed replies in a row that contradict the lever */
-#define GB_SAME_CYCLE_MS 1000u         /* a lever reply and a speed reply this close come from one cycle */
+#define GB_MOVING_RPM 100              /* output shaft rpm below which there is no ratio and no slip maximum */
+#define GB_GEARS 8u
+#define GB_GEAR_GAP_MS 5000u           /* DA2E replies further apart are not joined for the time in gear */
 #define GB_CANDIDATES 3u
 /* As Live Monitor and DPF Alert: the N57 DDE refused F304. CFW keeps one owner of the dynamic DIDs per control unit,
  * so another DID would not keep the apps apart anyway. */
@@ -64,7 +56,6 @@ typedef struct GbReadInfo {
     uint16_t did;
     uint8_t size;      /* data bytes needed after the echo of the DID */
     uint8_t period;    /* GB_EVERY ... */
-    uint8_t probe;     /* a guess: no answer or a refusal by CFW turns this read off, nothing else */
 } GbReadInfo;
 
 extern const GbReadInfo gb_reads[GB_READS];
@@ -97,12 +88,11 @@ typedef struct GbModel {
 typedef struct GbSession {
     int atf_max, slip_max;
     uint8_t have_atf_max, have_slip_max;
-    uint8_t gear;                /* last gear matched, 0 none */
-    uint32_t gear_ms;            /* time of the reply it came from */
-    uint16_t speeds_seen, engine_seen, atf_seen; /* ok counts of the replies already counted */
-    uint8_t doubted;             /* GB_DOUBT_*: sources that contradicted the speeds */
-    uint8_t against;             /* speed replies in a row that contradict DA27 */
-    uint8_t source;              /* GB_SOURCE_* of the lever after the last update */
+    uint16_t speeds_seen, engine_seen, atf_seen, gear_seen; /* ok counts of the replies already counted */
+    uint32_t gear_time_ms[GB_GEARS]; /* time in each gear with the lever in D */
+    uint16_t shifts;             /* changes from one gear to another with the lever in D */
+    uint8_t drive_gear;          /* gear of the last DA2E reply with the lever in D, 0 none */
+    uint32_t drive_ms;           /* time of that reply */
 } GbSession;
 
 typedef struct GbRowText {
@@ -117,7 +107,7 @@ typedef struct GbFrame {
     char gear;                   /* character of the digit: P r n d 1-8 - */
     uint8_t gear_tone, lever;
     char mode[12];               /* tag next to the strip; empty when none */
-    uint8_t mode_tone, kickdown, brake;
+    uint8_t mode_tone, brake;
     char atf[8], atf_max[24], oil[24];
     int atf_needle;              /* 0..150 */
     uint8_t atf_valid, atf_tone;
@@ -126,9 +116,10 @@ typedef struct GbFrame {
     int bar[4];                  /* 0..1000 */
     uint8_t rpm_valid[4];
     char lockup[24];
-    uint8_t lockup_tone, share_valid;
-    uint16_t share[3];           /* per mille of D, S and M */
-    char share_text[3][12];
+    uint8_t lockup_tone;
+    char gear_time[GB_GEARS][8]; /* "12:34", or "1h05" from an hour */
+    uint8_t gear_time_tone[GB_GEARS];
+    char shifts[8];
     GbRowText row[GB_READS];
     char method[48];
     /* gear sources page */
@@ -145,22 +136,22 @@ int gb_egs_gear(const GbModel *m, uint32_t now, char *gear);   /* DA2E as '1'..'
 int gb_egs_rpm(const GbModel *m, uint32_t now, int *rpm);      /* DA34, a guess */
 int gb_temperature(const GbModel *m, unsigned read, uint32_t now, int *celsius);
 int gb_second_byte(const GbModel *m, unsigned read, uint32_t now, unsigned *value);
-int gb_times(const GbModel *m, uint32_t now, uint32_t times[3]);
 
 int gb_position(const GbModel *m, uint32_t now, unsigned *position);  /* byte 1 of DA27 */
 unsigned gb_lever_of_position(unsigned position);  /* GB_LEVER_* */
-/* The lever from DA27 when it answers with a known value and has not been doubted. */
-unsigned gb_lever(const GbModel *m, const GbSession *s, uint32_t now, unsigned *source);
-const char *gb_source_name(unsigned source);
+unsigned gb_lever(const GbModel *m, uint32_t now); /* from DA27; GB_LEVER_NONE without a fresh known value */
+/* The gear the EGS has engaged (DA2E), 1 to 8, while DA27 says D; 0 otherwise. DA2E says 1 in P and N too. */
+unsigned gb_drive_gear(const GbModel *m, uint32_t now);
 
-unsigned gb_gear_of(int turbine, int output);       /* 1..8 from the ratio, 0 when none is near */
 unsigned gb_ratio_x1000(int turbine, int output);   /* 0 when output is too slow */
 unsigned gb_unsupported(unsigned nrc);              /* NRC 11, 12, 31: the ECU does not have the read */
 uint16_t gb_segments(char c);                       /* bits a..g = 0..6 of a seven segment digit */
 const char *gb_status_text(unsigned status, unsigned nrc, char *text, unsigned size);
+void gb_duration_text(uint32_t ms, char *text, unsigned size); /* "m:ss", "1h05" from an hour */
 
 void gb_session_init(GbSession *s);
-void gb_session_reset_maxima(GbSession *s);
+/* Maxima, time in gear and shifts start again. */
+void gb_session_reset(GbSession *s);
 void gb_session_update(GbSession *s, const GbModel *m, uint32_t now);
 
 void gb_frame(const GbModel *m, const GbSession *s, uint32_t now, GbFrame *f);

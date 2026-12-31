@@ -80,38 +80,37 @@ static void refuse(unsigned read, unsigned status, unsigned nrc)
 
 static void driving(void)
 {
+    static const uint32_t journey[GB_GEARS] = {38000, 74000, 121000, 196000, 263000, 412000, 587000, 1384000};
     memset(&m, 0, sizeof m);
     gb_session_init(&s);
     s.atf_max = 84;
     s.slip_max = 120;
     s.have_atf_max = s.have_slip_max = 1;
+    memcpy(s.gear_time_ms, journey, sizeof journey);
+    s.shifts = 186;
     m.link = GB_LINK_OK;
     PUT(GB_POSITION, 40, 0x00, EGS_POS_DRIVE);
     PUT(GB_EGS_GEAR, 60, 0x00, 0x04);
     speeds(1850, 1110);
     engine(1890);
     PUT(GB_LOCKUP, 20, 0x00, EGS_LOCKUP_CLOSED_LOW);
-    PUT(GB_KICKDOWN, 300, 0x00, 0x00);
     PUT(GB_BRAKE, 300, 0x00, 0x00);
     temperature(GB_ATF, 78);
     temperature(GB_OIL, 92);
-    PUT(GB_TIMES, 42000, 0x00, 0x00, 0x5D, 0xC0, 0x00, 0x00, 0x2E, 0xE0, 0x00, 0x00, 0x0F, 0xA0);
     PUT(GB_EGS_IDENT, 90000, 0x0F, 0x14, 0xB0);
-    PUT(GB_DDE_GEAR, 300, 0x04);
-    refuse(GB_DDE_GEAR_INT, GB_OFF, 0x31);
-    refuse(GB_HU_GEAR, GB_OFF, 0);
 }
 
+/* The widest texts of the time in gear: an hour in 8th, four digits of shifts. */
 static void sport(void)
 {
     driving();
+    s.gear_time_ms[7] = 3870000;
+    s.shifts = 1342;
     PUT(GB_EGS_GEAR, 60, 0x00, 0x02);
     speeds(4100, 1300);
     engine(4180);
     PUT(GB_LOCKUP, 20, 0x00, EGS_LOCKUP_CONTROL_HIGH);
-    PUT(GB_KICKDOWN, 300, 0x00, 0x64);
     temperature(GB_ATF, 112);
-    PUT(GB_DDE_GEAR, 300, 0x02);
 }
 
 static void parked(void)
@@ -124,11 +123,9 @@ static void parked(void)
     speeds(745, 0); /* in P the turbine turns freely with the engine */
     engine(760);
     PUT(GB_LOCKUP, 20, 0x00, EGS_LOCKUP_OPEN);
-    PUT(GB_KICKDOWN, 300, 0x00, 0x00);
     PUT(GB_BRAKE, 300, 0x00, 0x01);
     temperature(GB_ATF, 9);
     temperature(GB_OIL, 11);
-    refuse(GB_TIMES, GB_OFF, 0x31);
 }
 
 static void silent(void)
@@ -145,8 +142,8 @@ static void raw(void)
 {
     driving();
     m.engine_method = GB_ENGINE_DYNAMIC;
-    refuse(GB_TIMES, GB_OFF, 0x31);
-    refuse(GB_KICKDOWN, GB_NRC, 0x22);
+    refuse(GB_ATF, GB_OFF, 0x31);
+    refuse(GB_LOCKUP, GB_NRC, 0x22);
     refuse(GB_BRAKE, GB_SILENT, 0);
     /* widest texts: an hour of reads, an old reply */
     m.raw[GB_SPEEDS].ok = 14400;
@@ -173,22 +170,22 @@ static void candidate(unsigned i, unsigned ecu, unsigned did, unsigned byte, con
     if (m.scan.cands <= i) m.scan.cands = (uint8_t)(i + 1u);
 }
 
-/* Page 3 while watching after a find, with a doubted DA27 and the widest candidate texts. */
+/* Page 3 while watching after a find, with a refused identification and the widest candidate texts. */
 static void sources(void)
 {
     static const uint8_t egs[MATCH_GEARS] = {0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0xFF, 0xFF},
-                         dde[MATCH_GEARS] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0xFF, 0xFF},
+                         low[MATCH_GEARS] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0xFF, 0xFF},
                          odd[MATCH_GEARS] = {0x31, 0x52, 0x73, 0x94, 0xB5, 0xD6, 0xFF, 0xFF};
     static const uint16_t steady[MATCH_GEARS] = {118, 204, 356, 412, 288, 97, 0, 0};
     driving();
-    s.doubted = GB_DOUBT_POSITION;
+    refuse(GB_EGS_IDENT, GB_OFF, 0x31);
     m.scan.state = SCAN_WATCH;
     m.scan.found = 12;
     m.scan.watched = 9;
     m.scan.rounds = 1874;
     memcpy(m.scan.steady, steady, sizeof steady);
     candidate(0, 0x18, 0xDA0C, 1, egs, 1475, 0, 31);
-    candidate(1, 0x12, DDE_DID_ACTUAL_GEAR, 0, dde, 737, 0, 29);
+    candidate(1, 0x18, 0xDA6F, 0, low, 737, 0, 29);
     candidate(2, 0x18, 0xDA4B, 3, odd, 1475, 9, 12);
 }
 

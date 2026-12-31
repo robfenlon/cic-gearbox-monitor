@@ -1,6 +1,6 @@
 /* Finds the bytes of the reads that follow the gear. Pure: no CFW or LVGL calls.
  *
- * The reader feeds every good reply together with the gear worked out from the speeds (only while that gear is
+ * The reader feeds every good reply together with the gear the EGS reports in D (DA2E; only while that gear is
  * steady). For each byte, the first value seen in each gear is kept; a later value in the same gear that differs
  * counts as a miss. A byte is a candidate when it has been seen in at least MATCH_MIN_GEARS gears, with a different
  * value in each, and misses on at most 1 sample in 10. */

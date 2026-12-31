@@ -14,12 +14,12 @@ The required notice comes from the works Gearbox Monitor is based on:
 app/egs.h is adapted from OBDb BMW-5-Series, signalsets/v3/default.json
 (https://github.com/OBDb/BMW-5-Series, commit 7a470ee5996fccaf7a8c2fddc8d5f30525d7b9bf), by the OBDb
 contributors, licensed CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Changes: only the gearbox
-reads used here (EGS DA..., DDE 5881 and 564F, address 63 D031), written as C constants. app/egs.h is licensed
+reads used here (EGS DA...), written as C constants. app/egs.h is licensed
 CC BY-SA 4.0.
 
 Facts, not code: the lever position read EGS DA27, its coding, the DA2E values and the SGBD index read F150 in
 app/egs.h are taken from measurements on an F30 LCI published by iDriveDeck (https://github.com/inotbarnacle/iDriveDeck).
 No code or text of iDriveDeck is used. The DA2E and DA34 values in app/egs.h were measured on a 2010 F10 with
-Gearbox Monitor 0.2.0.
+Gearbox Monitor 0.2.0 and 0.2.1.
 
 CFW, cic-live-monitor, OBDb, iDriveDeck and their dependencies retain their respective licenses.

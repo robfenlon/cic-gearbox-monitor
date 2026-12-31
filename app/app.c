@@ -8,63 +8,47 @@
 #include "view.h"
 
 #define PAINT_MS 100u
-#define LOG_LEVER_MAX 200u
+#define FOLLOW_MS (READER_KEEP_MS + 10000u) /* the reader may end a cycle after READER_KEEP_MS */
 
 static GbModel model;
 static GbSession session;
 static GbFrame frame;
 static int built, shown, page = VIEW_MAIN;
-static uint32_t paint_ms;
-static unsigned lever_source = 0xFFu, lever_doubted, lever_lines;
-
-static void bytes_of(unsigned read, char *out, unsigned size)
-{
-    const GbRaw *r = &model.raw[read];
-    if (r->have && r->size >= 2) snprintf(out, size, "%02X%02X", r->data[0], r->data[1]);
-    else snprintf(out, size, "--");
-}
-
-/* Where the lever comes from, and DA27 once found wrong, with what the gearbox said at the time. */
-static void log_lever(uint32_t now)
-{
-    static const char letters[] = "PRND-";
-    unsigned doubted = session.doubted & ~lever_doubted, source, lever;
-    char pos[8], gear[8];
-    int turbine = 0, output = 0;
-    if (session.source == lever_source && !doubted) return;
-    if (lever_lines >= LOG_LEVER_MAX) return;
-    ++lever_lines;
-    lever = gb_lever(&model, &session, now, &source);
-    bytes_of(GB_POSITION, pos, sizeof pos);
-    bytes_of(GB_EGS_GEAR, gear, sizeof gear);
-    gb_speeds(&model, now, &turbine, &output);
-    if (doubted)
-        cfw_log("lever: DA27 doubted: DA27 %s DA2E %s output %d ratio gear %u; now from %s", pos, gear, output,
-                gb_gear_of(turbine, output), gb_source_name(source));
-    else
-        cfw_log("lever: from %s, %c (DA27 %s DA2E %s)", gb_source_name(source),
-                letters[lever <= GB_LEVER_NONE ? lever : GB_LEVER_NONE], pos, gear);
-    lever_source = session.source;
-    lever_doubted = session.doubted;
-}
+static uint32_t update_ms, hidden_ms;
 
 /* The snapshot first, then the clock: a reply published in between must not look newer than now. */
-static void paint(void)
+static uint32_t update(void)
 {
     uint32_t now;
     reader_snapshot(&model);
     now = cfw_time_ms();
     gb_session_update(&session, &model, now);
-    log_lever(now);
+    update_ms = now;
+    return now;
+}
+
+static void paint(void)
+{
+    uint32_t now = update();
     gb_frame(&model, &session, now, &frame);
     view_apply(&frame);
-    paint_ms = now;
+}
+
+static void log_journey(void)
+{
+    char text[GB_GEARS * 12u], dur[8];
+    unsigned at = 0, g;
+    for (g = 0; g < GB_GEARS && at < sizeof text; ++g) {
+        gb_duration_text(session.gear_time_ms[g], dur, sizeof dur);
+        at += (unsigned)snprintf(text + at, sizeof text - at, " %u=%s", g + 1u, dur);
+    }
+    cfw_log("journey: %u shifts, time in gear%s", (unsigned)session.shifts, text);
 }
 
 static int start(void)
 {
     gb_session_init(&session);
-    cfw_log("Gearbox Monitor 0.2.1");
+    cfw_log("Gearbox Monitor 0.3.0");
     return 0;
 }
 
@@ -83,6 +67,7 @@ static void visible(int on)
 {
     shown = on;
     if (!on) {
+        hidden_ms = cfw_time_ms();
         reader_hide();
         return;
     }
@@ -114,8 +99,9 @@ static int key(const CicFwKeyEventV1 *k)
         break;
     case CICFW_KEY_PUSH:
         if (page == VIEW_MAIN) {
-            gb_session_reset_maxima(&session);
-            cfw_log("session maxima reset");
+            log_journey();
+            gb_session_reset(&session);
+            cfw_log("journey and maxima reset");
             paint();
         } else if (page == VIEW_SOURCES) {
             int active = model.scan.state == SCAN_FIND || model.scan.state == SCAN_WATCH;
@@ -131,8 +117,12 @@ static int key(const CicFwKeyEventV1 *k)
 
 static void tick(uint32_t elapsed)
 {
+    uint32_t now = cfw_time_ms();
     (void)elapsed;
-    if (shown && built && (uint32_t)(cfw_time_ms() - paint_ms) >= PAINT_MS) paint();
+    if ((uint32_t)(now - update_ms) < PAINT_MS) return;
+    if (shown && built) paint();
+    /* The reader goes on a while after the screen is left: so does the time in gear. */
+    else if (!shown && (uint32_t)(now - hidden_ms) < FOLLOW_MS) update();
 }
 
 static const CfwApp app = {
