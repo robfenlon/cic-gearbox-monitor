@@ -24,29 +24,26 @@ static void bytes_of(unsigned read, char *out, unsigned size)
     else snprintf(out, size, "--");
 }
 
-/* Where the lever comes from, and each source found wrong, with what the gearbox said at the time. */
+/* Where the lever comes from, and DA27 once found wrong, with what the gearbox said at the time. */
 static void log_lever(uint32_t now)
 {
     static const char letters[] = "PRND-";
     unsigned doubted = session.doubted & ~lever_doubted, source, lever;
-    char sel[8], pos[8];
+    char pos[8], gear[8];
     int turbine = 0, output = 0;
     if (session.source == lever_source && !doubted) return;
     if (lever_lines >= LOG_LEVER_MAX) return;
     ++lever_lines;
     lever = gb_lever(&model, &session, now, &source);
-    bytes_of(GB_SELECTOR, sel, sizeof sel);
     bytes_of(GB_POSITION, pos, sizeof pos);
+    bytes_of(GB_EGS_GEAR, gear, sizeof gear);
     gb_speeds(&model, now, &turbine, &output);
     if (doubted)
-        cfw_log("lever: %s%s%s doubted: DA2E %s DA27 %s output %d ratio gear %u; now from %s",
-                doubted & GB_DOUBT_SELECTOR ? "DA2E" : "",
-                doubted == (GB_DOUBT_SELECTOR | GB_DOUBT_POSITION) ? " " : "",
-                doubted & GB_DOUBT_POSITION ? "DA27" : "", sel, pos, output, gb_gear_of(turbine, output),
-                gb_source_name(source));
+        cfw_log("lever: DA27 doubted: DA27 %s DA2E %s output %d ratio gear %u; now from %s", pos, gear, output,
+                gb_gear_of(turbine, output), gb_source_name(source));
     else
-        cfw_log("lever: from %s, %c (DA2E %s DA27 %s)", gb_source_name(source),
-                letters[lever <= GB_LEVER_NONE ? lever : GB_LEVER_NONE], sel, pos);
+        cfw_log("lever: from %s, %c (DA27 %s DA2E %s)", gb_source_name(source),
+                letters[lever <= GB_LEVER_NONE ? lever : GB_LEVER_NONE], pos, gear);
     lever_source = session.source;
     lever_doubted = session.doubted;
 }
@@ -67,7 +64,7 @@ static void paint(void)
 static int start(void)
 {
     gb_session_init(&session);
-    cfw_log("Gearbox Monitor 0.2.0");
+    cfw_log("Gearbox Monitor 0.2.1");
     return 0;
 }
 

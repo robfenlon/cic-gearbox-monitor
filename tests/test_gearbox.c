@@ -84,12 +84,24 @@ static void step(uint32_t now)
 
 static void test_decoders(void)
 {
-    unsigned sel = 0, mode = 0, v = 0;
+    unsigned v = 0;
     int t = 0, o = 0, rpm = 0, c = 0;
+    char g = 0;
     uint32_t tm[3];
     fresh_start();
-    PUT(GB_SELECTOR, 1000, 0x05, 0x03);
-    CHECK(gb_selector(&m, 1000, &sel, &mode) && sel == 5 && mode == 3);
+    PUT(GB_EGS_GEAR, 1000, 0x00, 0x03);
+    CHECK(gb_egs_gear(&m, 1000, &g) && g == '3');
+    PUT(GB_EGS_GEAR, 1000, 0x00, EGS_GEAR_REVERSE);
+    CHECK(gb_egs_gear(&m, 1000, &g) && g == 'R');
+    PUT(GB_EGS_GEAR, 1000, 0x00, 0x09);
+    CHECK(!gb_egs_gear(&m, 1000, &g));
+    PUT(GB_EGS_GEAR, 1000, 0x00, 0x00);
+    CHECK(!gb_egs_gear(&m, 1000, &g));
+    /* Byte 0 has only been seen as 0: anything else is not the gear. */
+    PUT(GB_EGS_GEAR, 1000, 0x05, 0x03);
+    CHECK(!gb_egs_gear(&m, 1000, &g));
+    PUT(GB_EGS_ENGINE, 1000, 0x02, 0xA9);
+    CHECK(gb_egs_rpm(&m, 1000, &rpm) && rpm == 681);
     speeds(1000, 2000, -200);
     CHECK(gb_speeds(&m, 1000, &t, &o) && t == 2000 && o == -200);
     PUT(GB_ENGINE, 1000, 0x0C, 0x80);
@@ -161,8 +173,6 @@ static void test_gear_of(void)
     CHECK(gb_gear_of(990, 99) == 0);     /* too slow */
     CHECK(gb_ratio_x1000(990, 99) == 0);
     CHECK(gb_ratio_x1000(2000, 1200) == 1667);
-    CHECK(gb_is_drive(3) && gb_is_drive(9) && gb_is_drive(16));
-    CHECK(!gb_is_drive(2) && !gb_is_drive(10) && !gb_is_drive(15));
     CHECK(gb_unsupported(0x11) && gb_unsupported(0x12) && gb_unsupported(0x31));
     CHECK(!gb_unsupported(0x22) && !gb_unsupported(0x78));
 }
@@ -170,7 +180,7 @@ static void test_gear_of(void)
 static void test_drive_and_hold(void)
 {
     fresh_start();
-    PUT(GB_SELECTOR, 1000, 0x05, EGS_MODE_DRIVE);
+    PUT(GB_POSITION, 1000, 0x00, EGS_POS_DRIVE);
     speeds(1000, 2000, 1200);
     step(1000);
     CHECK(f.gear == '4' && f.gear_tone == GB_TONE_ACCENT && f.lever == GB_LEVER_D);
@@ -189,10 +199,10 @@ static void test_drive_and_hold(void)
     step(3500);
     CHECK(f.gear == '3');
     /* Park forgets the gear. */
-    PUT(GB_SELECTOR, 3600, 0x00, EGS_MODE_DRIVE);
+    PUT(GB_POSITION, 3600, 0x00, EGS_POS_PARK);
     step(3600);
     CHECK(f.gear == 'P' && f.lever == GB_LEVER_P && s.gear == 0);
-    PUT(GB_SELECTOR, 3700, 0x05, EGS_MODE_DRIVE);
+    PUT(GB_POSITION, 3700, 0x00, EGS_POS_DRIVE);
     step(3700);
     CHECK(f.gear == 'd');
     /* Without a lever position the gear still comes from the ratio: some EGS report none that is usable. */
@@ -203,38 +213,37 @@ static void test_drive_and_hold(void)
     step(9000 + GB_FAST_AGE_MS + 1u);
     CHECK(f.gear == '-' && f.gear_tone == GB_TONE_GHOST);
     /* Replies newer than now still give the gear. */
-    PUT(GB_SELECTOR, 9101, 0x05, EGS_MODE_DRIVE);
+    PUT(GB_POSITION, 9101, 0x00, EGS_POS_DRIVE);
     speeds(9101, 2000, 1200);
     step(9100);
     CHECK(f.gear == '4');
     CHECK_STR(f.row[GB_SPEEDS].age, "0.0 s");
 }
 
-static void test_selector_texts(void)
+static void test_lever_texts(void)
 {
     fresh_start();
-    PUT(GB_SELECTOR, 1000, 0x05, EGS_MODE_SPORT);
+    /* DA2E with OBDb's Drive and Sport: no tag, the lever from DA27. */
+    PUT(GB_POSITION, 1000, 0x00, EGS_POS_DRIVE);
+    PUT(GB_EGS_GEAR, 1000, 0x05, 0x05);
     step(1000);
-    CHECK(f.gear == 'd' && f.mode_tone == GB_TONE_AMBER);
-    CHECK_STR(f.mode, "SPORT");
-    PUT(GB_SELECTOR, 1000, 0x10, 0x07);
-    step(1000);
-    CHECK(f.lever == GB_LEVER_D);
-    CHECK_STR(f.mode, "MODE 07");
-    PUT(GB_SELECTOR, 1000, 0x01, 0x00);
+    CHECK(f.gear == 'd' && f.lever == GB_LEVER_D);
+    CHECK_STR(f.mode, "");
+    PUT(GB_POSITION, 1000, 0x00, EGS_POS_REVERSE);
     step(1000);
     CHECK(f.gear == 'r' && f.lever == GB_LEVER_R);
-    CHECK_STR(f.mode, "");
-    PUT(GB_SELECTOR, 1000, 0x02, 0x00);
+    PUT(GB_POSITION, 1000, 0x00, EGS_POS_NEUTRAL);
     step(1000);
     CHECK(f.gear == 'n' && f.lever == GB_LEVER_N);
-    PUT(GB_SELECTOR, 1000, 0x0A, 0x00);
+    PUT(GB_POSITION, 1000, 0x00, 0x0A);
     step(1000);
     CHECK(f.gear == '-' && f.lever == GB_LEVER_NONE && f.gear_tone == GB_TONE_GHOST);
     CHECK_STR(f.mode, "SEL 0A");
+    CHECK(f.mode_tone == GB_TONE_MUTED);
     fresh_start();
     step(1000);
     CHECK(f.gear == '-' && f.lever == GB_LEVER_NONE);
+    CHECK_STR(f.mode, "");
     CHECK(gb_segments('P') && gb_segments('d') && !gb_segments('x'));
 }
 
@@ -243,32 +252,28 @@ static void test_lever_sources(void)
     unsigned source = 99;
     fresh_start();
     CHECK(gb_lever(&m, &s, 1000, &source) == GB_LEVER_NONE && source == GB_SOURCE_NONE);
-    /* DA27 comes first; DA2E only when DA27 has no known value. */
-    PUT(GB_SELECTOR, 1000, 0x00, EGS_MODE_DRIVE);
     PUT(GB_POSITION, 1000, 0x00, EGS_POS_DRIVE);
     CHECK(gb_lever(&m, &s, 1000, &source) == GB_LEVER_D && source == GB_SOURCE_POSITION);
     step(1000);
-    CHECK(f.gear == 'd' && f.lever == GB_LEVER_D);
-    CHECK_STR(f.mode, "");
     CHECK_STR(f.lever_line, "Lever from DA27");
-    PUT(GB_POSITION, 1000, 0x00, 0x00);
-    CHECK(gb_lever(&m, &s, 1000, &source) == GB_LEVER_P && source == GB_SOURCE_SELECTOR);
+    /* DA2E is the gear of the EGS, never the lever: 00 01 would be P by OBDb's coding. */
     m.raw[GB_POSITION].status = GB_OFF;
-    PUT(GB_SELECTOR, 1000, 0x02, EGS_MODE_DRIVE);
-    CHECK(gb_lever(&m, &s, 1000, &source) == GB_LEVER_N && source == GB_SOURCE_SELECTOR);
-    CHECK(!strcmp(gb_source_name(GB_SOURCE_SELECTOR), "DA2E") && !strcmp(gb_source_name(GB_SOURCE_NONE), "none"));
+    PUT(GB_EGS_GEAR, 1000, 0x00, 0x01);
+    CHECK(gb_lever(&m, &s, 1000, &source) == GB_LEVER_NONE && source == GB_SOURCE_NONE);
+    step(1000);
+    CHECK(f.gear == '-' && f.lever == GB_LEVER_NONE);
+    CHECK_STR(f.mode, "");
+    CHECK_STR(f.lever_line, "Lever from none");
+    CHECK(!strcmp(gb_source_name(GB_SOURCE_POSITION), "DA27") && !strcmp(gb_source_name(GB_SOURCE_NONE), "none"));
 }
 
-/* One cycle: the lever reads and a speed reply, close together. */
-static void cycle(uint32_t at, unsigned position, unsigned selector, int turbine, int output)
+/* One cycle: the lever read and a speed reply, close together. */
+static void cycle(uint32_t at, unsigned position, int turbine, int output)
 {
-    uint8_t p[2], sel[2];
+    uint8_t p[2];
     p[0] = 0;
     p[1] = (uint8_t)position;
-    sel[0] = (uint8_t)selector;
-    sel[1] = EGS_MODE_DRIVE;
     put(GB_POSITION, at, p, 2);
-    put(GB_SELECTOR, at + 40u, sel, 2);
     speeds(at + 80u, turbine, output);
     step(at + 100u);
 }
@@ -276,31 +281,34 @@ static void cycle(uint32_t at, unsigned position, unsigned selector, int turbine
 static void test_doubt(void)
 {
     unsigned source;
-    /* DA27 reads P while the car moves in 4th: doubted on the third reply in a row, then DA2E is used. */
+    /* DA27 reads P while the car moves in 4th: doubted on the third reply in a row; the gear then comes from the
+     * ratio alone. */
     fresh_start();
-    cycle(1000, EGS_POS_PARK, 5, 2000, 1200);
-    cycle(1200, EGS_POS_PARK, 5, 2000, 1200);
-    CHECK(f.gear == 'P' && s.against[GB_SOURCE_POSITION] == 2 && !s.doubted);
+    cycle(1000, EGS_POS_PARK, 2000, 1200);
+    cycle(1200, EGS_POS_PARK, 2000, 1200);
+    CHECK(f.gear == 'P' && s.against == 2 && !s.doubted);
     /* A reply that does not contradict starts the count again. */
-    cycle(1400, EGS_POS_PARK, 5, 0, 0);
-    CHECK(s.against[GB_SOURCE_POSITION] == 0 && f.gear == 'P');
-    cycle(1600, EGS_POS_PARK, 5, 2000, 1200);
-    cycle(1800, EGS_POS_PARK, 5, 2000, 1200);
+    cycle(1400, EGS_POS_PARK, 0, 0);
+    CHECK(s.against == 0 && f.gear == 'P');
+    cycle(1600, EGS_POS_PARK, 2000, 1200);
+    cycle(1800, EGS_POS_PARK, 2000, 1200);
     CHECK(!s.doubted);
-    cycle(2000, EGS_POS_PARK, 5, 2000, 1200);
-    CHECK(s.doubted == GB_DOUBT_POSITION && s.source == GB_SOURCE_SELECTOR);
-    CHECK(f.gear == '4' && f.lever == GB_LEVER_D);
-    CHECK_STR(f.lever_line, "Lever from DA2E, doubted: DA27");
+    cycle(2000, EGS_POS_PARK, 2000, 1200);
+    CHECK(s.doubted == GB_DOUBT_POSITION && s.source == GB_SOURCE_NONE);
+    CHECK(f.gear == '4' && f.lever == GB_LEVER_NONE);
+    CHECK_STR(f.mode, "SEL ?");
+    CHECK_STR(f.lever_line, "Lever from none, doubted: DA27");
     /* Doubted for the rest of the session, whatever it reads. */
-    cycle(2200, EGS_POS_DRIVE, 5, 2000, 1200);
-    CHECK(gb_lever(&m, &s, 2300, &source) == GB_LEVER_D && source == GB_SOURCE_SELECTOR);
+    cycle(2200, EGS_POS_DRIVE, 2000, 1200);
+    CHECK(gb_lever(&m, &s, 2300, &source) == GB_LEVER_NONE && source == GB_SOURCE_NONE);
+    CHECK_STR(f.mode, "SEL ?");
 
     /* Speeds in the same state again do not count: only new replies do. */
     fresh_start();
-    cycle(1000, EGS_POS_PARK, 5, 2000, 1200);
+    cycle(1000, EGS_POS_PARK, 2000, 1200);
     step(1150);
     step(1200);
-    CHECK(s.against[GB_SOURCE_POSITION] == 1);
+    CHECK(s.against == 1);
 
     /* Replies more than a second apart may come from either side of a lever move. */
     fresh_start();
@@ -313,27 +321,19 @@ static void test_doubt(void)
     step(2003);
     CHECK(!s.doubted && f.gear == 'P');
 
-    /* DA2E reads R in a forward gear; a true reverse ratio is no contradiction. P under GB_DOUBT_RPM neither. */
+    /* R in a forward gear; a true reverse ratio is no contradiction. P under GB_DOUBT_RPM neither. */
     fresh_start();
-    cycle(1000, 0, EGS_SEL_REVERSE, 3295, -1000);
-    cycle(1200, 0, EGS_SEL_REVERSE, 3295, -1000);
-    cycle(1400, 0, EGS_SEL_REVERSE, 3295, -1000);
-    cycle(1600, 0, EGS_SEL_PARK, 2000, GB_DOUBT_RPM - 1);
-    cycle(1800, 0, EGS_SEL_PARK, 2000, GB_DOUBT_RPM - 1);
-    cycle(2000, 0, EGS_SEL_PARK, 2000, GB_DOUBT_RPM - 1);
+    cycle(1000, EGS_POS_REVERSE, 3295, -1000);
+    cycle(1200, EGS_POS_REVERSE, 3295, -1000);
+    cycle(1400, EGS_POS_REVERSE, 3295, -1000);
+    cycle(1600, EGS_POS_PARK, 2000, GB_DOUBT_RPM - 1);
+    cycle(1800, EGS_POS_PARK, 2000, GB_DOUBT_RPM - 1);
+    cycle(2000, EGS_POS_PARK, 2000, GB_DOUBT_RPM - 1);
     CHECK(!s.doubted);
-    cycle(2200, 0, EGS_SEL_REVERSE, 3143, 1000);
-    cycle(2400, 0, EGS_SEL_REVERSE, 3143, 1000);
-    cycle(2600, 0, EGS_SEL_REVERSE, 3143, 1000);
-    CHECK(s.doubted == GB_DOUBT_SELECTOR && f.lever == GB_LEVER_NONE && f.gear == '2');
-    /* The mode byte of a doubted DA2E is not shown, nor its selector value. */
-    CHECK_STR(f.mode, "SEL ?");
-    CHECK_STR(f.lever_line, "Lever from none, doubted: DA2E");
-    cycle(2800, EGS_POS_PARK, 5, 3143, 1000);
-    cycle(3000, EGS_POS_PARK, 5, 3143, 1000);
-    cycle(3200, EGS_POS_PARK, 5, 3143, 1000);
-    CHECK(s.doubted == (GB_DOUBT_POSITION | GB_DOUBT_SELECTOR));
-    CHECK_STR(f.lever_line, "Lever from none, doubted: DA27 DA2E");
+    cycle(2200, EGS_POS_REVERSE, 3143, 1000);
+    cycle(2400, EGS_POS_REVERSE, 3143, 1000);
+    cycle(2600, EGS_POS_REVERSE, 3143, 1000);
+    CHECK(s.doubted == GB_DOUBT_POSITION && f.lever == GB_LEVER_NONE && f.gear == '2');
 }
 
 static void test_sources_page(void)
@@ -359,6 +359,24 @@ static void test_sources_page(void)
     speeds(1000, 800, -50);
     step(1000);
     CHECK_STR(f.ratio_line, "Ratio --, output -50 rpm");
+    /* The gear of the EGS, while DA2E is fresh. */
+    speeds(1000, 2000, 1200);
+    PUT(GB_EGS_GEAR, 1000, 0x00, 0x04);
+    step(1000);
+    CHECK_STR(f.ratio_line, "Ratio 1.667 = gear 4, EGS gear 4, output 1200 rpm");
+    speeds(1000, 2600, 1000);
+    step(1000);
+    CHECK_STR(f.ratio_line, "Ratio 2.600, no gear, EGS gear 4, output 1000 rpm");
+    PUT(GB_EGS_GEAR, 1000, 0x00, EGS_GEAR_REVERSE);
+    speeds(1000, 800, -50);
+    step(1000);
+    CHECK_STR(f.ratio_line, "Ratio --, EGS gear R, output -50 rpm");
+    PUT(GB_EGS_GEAR, 1000, 0x01, 0x09);
+    m.raw[GB_SPEEDS].status = GB_OFF;
+    step(1000);
+    CHECK_STR(f.ratio_line, "Ratio --, no speeds, DA2E 0109");
+    step(1001 + GB_FAST_AGE_MS);
+    CHECK_STR(f.ratio_line, "Ratio --, no speeds");
 
     m.scan.state = SCAN_FIND;
     m.scan.next = 0xDA40;
@@ -548,18 +566,18 @@ static void test_rows_and_header(void)
     step(1000);
     CHECK_STR(f.status, "Connecting");
 
-    PUT(GB_SELECTOR, 1000, 0x05, 0x03);
+    PUT(GB_EGS_GEAR, 1000, 0x00, 0x03);
     step(3500);
-    CHECK_STR(f.row[GB_SELECTOR].request, "18: 22 DA2E");
-    CHECK_STR(f.row[GB_SELECTOR].status, "OK");
-    CHECK_STR(f.row[GB_SELECTOR].counts, "1/0");
-    CHECK_STR(f.row[GB_SELECTOR].age, "2.5 s");
-    CHECK_STR(f.row[GB_SELECTOR].data, "05 03");
-    CHECK(f.row[GB_SELECTOR].tone == GB_TONE_GREEN);
+    CHECK_STR(f.row[GB_EGS_GEAR].request, "18: 22 DA2E");
+    CHECK_STR(f.row[GB_EGS_GEAR].status, "OK");
+    CHECK_STR(f.row[GB_EGS_GEAR].counts, "1/0");
+    CHECK_STR(f.row[GB_EGS_GEAR].age, "2.5 s");
+    CHECK_STR(f.row[GB_EGS_GEAR].data, "00 03");
+    CHECK(f.row[GB_EGS_GEAR].tone == GB_TONE_GREEN);
     step(13000);
-    CHECK_STR(f.row[GB_SELECTOR].age, "12 s");
+    CHECK_STR(f.row[GB_EGS_GEAR].age, "12 s");
     step(2001000);
-    CHECK_STR(f.row[GB_SELECTOR].age, ">999 s");
+    CHECK_STR(f.row[GB_EGS_GEAR].age, ">999 s");
     CHECK_STR(f.row[GB_SPEEDS].age, "--");
     CHECK_STR(f.row[GB_SPEEDS].status, "--");
 
@@ -585,11 +603,12 @@ static void test_rows_and_header(void)
     CHECK_STR(f.row[GB_HU_GEAR].request, "63: 22 D031");
     CHECK_STR(f.row[GB_DDE_GEAR_INT].request, "12: 22 564F");
     CHECK_STR(f.row[GB_POSITION].request, "18: 22 DA27");
+    CHECK_STR(f.row[GB_EGS_ENGINE].request, "18: 22 DA34");
     CHECK_STR(f.method, "Engine rpm: direct read of DID 5955");
     m.engine_method = GB_ENGINE_DYNAMIC;
     step(1000);
-    CHECK_STR(f.row[GB_ENGINE].request, "12: 22 F304");
-    CHECK_STR(f.method, "Engine rpm: dynamic DID F304 = DID 5955");
+    CHECK_STR(f.row[GB_ENGINE].request, "12: 22 F303");
+    CHECK_STR(f.method, "Engine rpm: dynamic DID F303 = DID 5955");
 }
 
 int main(void)
@@ -598,7 +617,7 @@ int main(void)
     test_freshness();
     test_gear_of();
     test_drive_and_hold();
-    test_selector_texts();
+    test_lever_texts();
     test_lever_sources();
     test_doubt();
     test_sources_page();

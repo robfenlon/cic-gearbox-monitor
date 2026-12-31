@@ -42,7 +42,7 @@ static struct Sim {
     uint8_t direct_nrc;        /* DDE refuses 22 5955 */
     int direct_short;          /* DDE answers 22 5955 with one byte */
     uint8_t define_nrc;        /* DDE refuses 2C 01 */
-    int defined;               /* F304 holds 5955 */
+    int defined;               /* F303 holds 5955 */
     uint8_t dde_gear, dde_gear_int, hu_gear; /* GUESS_*: DDE 5881, DDE 564F, 63 D031 */
     uint32_t schedule_from;    /* gears 1 2 3 4 3 2 1, 6 s each, from here; 0: 4th at 2000/1200 rpm */
     Action actions[8];
@@ -207,7 +207,7 @@ static int egs(const CfwCarStep *steps, unsigned count, uint32_t timeout, CfwCar
     unsigned did, i;
     ++sim.egs_queries;
     if (count != 1 || steps[0].size != 3 || r[0] != 0x22) ++sim.bad_steps;
-    if (r[1] == (EGS_DID_SELECTOR >> 8) && r[2] == (EGS_DID_SELECTOR & 0xFFu) && sh.model.raw[GB_ENGINE].status == GB_NRC)
+    if (r[1] == (EGS_DID_POSITION >> 8) && r[2] == (EGS_DID_POSITION & 0xFFu) && sh.model.raw[GB_ENGINE].status == GB_NRC)
         ++sim.engine_nrc_seen;
     did = (unsigned)r[1] << 8 | r[2];
     if ((did >> 8) == 0xDAu && read_index(EGS_ADDRESS, did) < 0) {
@@ -242,7 +242,7 @@ static int dde(const CfwCarStep *steps, unsigned count, uint32_t timeout, CfwCar
         const uint8_t *r = steps[i].bytes;
         unsigned n = steps[i].size;
         reply->nrc = 0;
-        if (n == 4 && r[0] == 0x2C && r[1] == 0x03 && r[2] == 0xF3 && r[3] == 0x04) {
+        if (n == 4 && r[0] == 0x2C && r[1] == 0x03 && r[2] == 0xF3 && r[3] == 0x03) {
             ++sim.clears;
             sim.defined = 0;
             reply->bytes[0] = 0x6C;
@@ -250,7 +250,7 @@ static int dde(const CfwCarStep *steps, unsigned count, uint32_t timeout, CfwCar
             rc = 0;
             continue;
         }
-        if (n == 8 && r[0] == 0x2C && r[1] == 0x01 && r[2] == 0xF3 && r[3] == 0x04 && r[4] == 0x59 && r[5] == 0x55 &&
+        if (n == 8 && r[0] == 0x2C && r[1] == 0x01 && r[2] == 0xF3 && r[3] == 0x03 && r[4] == 0x59 && r[5] == 0x55 &&
             r[6] == 0x01 && r[7] == 0x02) {
             ++sim.defines;
             if (sim.define_nrc) return negative(reply, 0x2C, sim.define_nrc);
@@ -266,10 +266,10 @@ static int dde(const CfwCarStep *steps, unsigned count, uint32_t timeout, CfwCar
             rc = positive(reply, 0x5955, rpm, sim.direct_short ? 1u : 2u);
             continue;
         }
-        if (n == 3 && r[0] == 0x22 && r[1] == 0xF3 && r[2] == 0x04) {
+        if (n == 3 && r[0] == 0x22 && r[1] == 0xF3 && r[2] == 0x03) {
             ++sim.dynamic_reads;
             if (!sim.defined) return negative(reply, 0x22, 0x31);
-            rc = positive(reply, 0xF304, rpm, 2);
+            rc = positive(reply, 0xF303, rpm, 2);
             continue;
         }
         if (count == 1 && n == 3 && r[0] == 0x22 && did_of(r) == DDE_DID_ACTUAL_GEAR)
@@ -331,9 +331,9 @@ static void egs_add(uint16_t did, uint8_t nrc, unsigned size, const uint8_t *dat
 
 static void reset(uint32_t end)
 {
-    static const uint8_t selector[2] = {0x05, 0x03}, speeds[4] = {0x07, 0xD0, 0x04, 0xB0}, two[2] = {0x00, 0x03},
-                         temp[2] = {0x00, 0x76}, times[12] = {0, 0, 0, 60, 0, 0, 0, 30, 0, 0, 0, 10},
-                         position[2] = {0x00, EGS_POS_DRIVE}, ident[3] = {0x0F, 0x14, 0xB8};
+    static const uint8_t gear[2] = {0x00, 0x04}, egs_rpm[2] = {0x06, 0x40}, speeds[4] = {0x07, 0xD0, 0x04, 0xB0},
+                         two[2] = {0x00, 0x03}, temp[2] = {0x00, 0x76}, times[12] = {0, 0, 0, 60, 0, 0, 0, 30, 0, 0, 0, 10},
+                         position[2] = {0x00, EGS_POS_DRIVE}, ident[3] = {0x0F, 0x14, 0xB0};
     memset(&sim, 0, sizeof sim);
     memset(&sh, 0, sizeof sh);
     memset(&job, 0, sizeof job);
@@ -344,7 +344,8 @@ static void reset(uint32_t end)
     now = 1000;
     sim.end = end;
     sim.dde_gear = GUESS_GEAR;
-    egs_add(EGS_DID_SELECTOR, 0, 2, selector);
+    egs_add(EGS_DID_POSITION, 0, 2, position);
+    egs_add(EGS_DID_GEAR, 0, 2, gear);
     egs_add(EGS_DID_SPEEDS, 0, 4, speeds);
     egs_add(EGS_DID_LOCKUP, 0, 2, two);
     egs_add(EGS_DID_KICKDOWN, 0, 2, two);
@@ -352,7 +353,7 @@ static void reset(uint32_t end)
     egs_add(EGS_DID_ATF, 0, 2, temp);
     egs_add(EGS_DID_OIL, 0, 2, temp);
     egs_add(EGS_DID_TIMES, 0, 12, times);
-    egs_add(EGS_DID_POSITION, 0, 2, position);
+    egs_add(EGS_DID_ENGINE, 0, 2, egs_rpm);
     egs_add(UDS_DID_SGBD_INDEX, 0, 3, ident);
 }
 
@@ -407,35 +408,40 @@ static void test_normal(void)
     CHECK(gb_speeds(&m, now, &turbine, &output) && turbine == 2000 && output == 1200);
     CHECK(m.raw[GB_TIMES].status == GB_OK && m.raw[GB_TIMES].size == 12);
     /* 10 s at one cycle per 250 ms. */
-    CHECK(sim.asked[GB_SELECTOR] >= 38 && sim.asked[GB_SELECTOR] <= 41);
-    CHECK(sim.asked[GB_ENGINE] == sim.asked[GB_SELECTOR]);
-    CHECK(sim.asked[GB_KICKDOWN] * 2u + 1u >= sim.asked[GB_SELECTOR] && sim.asked[GB_KICKDOWN] * 2u <= sim.asked[GB_SELECTOR] + 1u);
+    CHECK(sim.asked[GB_POSITION] >= 38 && sim.asked[GB_POSITION] <= 41);
+    CHECK(sim.asked[GB_ENGINE] == sim.asked[GB_POSITION]);
+    CHECK(sim.asked[GB_KICKDOWN] * 2u + 1u >= sim.asked[GB_POSITION] && sim.asked[GB_KICKDOWN] * 2u <= sim.asked[GB_POSITION] + 1u);
     CHECK(sim.asked[GB_ATF] == 2 && sim.asked[GB_OIL] == 2);
     CHECK(sim.asked[GB_TIMES] == 1);
     CHECK(sim.defines == 0 && sim.directs == sim.asked[GB_ENGINE]);
     CHECK(logged("reader: started"));
-    CHECK(logged("read: Selector, 18 22 DA2E, 2 bytes, every cycle"));
+    CHECK(logged("read: Position, 18 22 DA27, 2 bytes, every cycle"));
+    CHECK(logged("read: EGS gear, 18 22 DA2E, 2 bytes, every cycle"));
+    CHECK(logged("read: EGS rpm, 18 22 DA34, 2 bytes, every cycle"));
     CHECK(logged("read: EGS ident, 18 22 F150, 1 bytes, once"));
     CHECK(logged("read: CIC gear, 63 22 D031, 1 bytes, every second cycle, guess"));
-    CHECK(logged("Selector: 18 22DA2E -> 62DA2E0503"));
+    CHECK(logged("Position: 18 22DA27 -> 62DA270004"));
     CHECK(logged("Engine rpm: 12 225955 -> 6259550C80"));
     CHECK(logged("link: gearbox answering"));
-    CHECK(logged("sel: DA2E 0503 DA27 0004 turbine 2000 output 1200 ratio 1.667 gear 4"));
-    CHECK(count_logged("sel: ") == 1);
-    /* The lever position, and the identification once. */
-    CHECK(m.raw[GB_POSITION].status == GB_OK && sim.asked[GB_POSITION] == sim.asked[GB_SELECTOR]);
+    CHECK(logged("gear: DA27 0004 DA2E 0004 turbine 2000 output 1200 ratio 1.667 gear 4"));
+    CHECK(count_logged("gear: DA27 ") == 1);
+    /* The gear and the engine rpm of the EGS, every cycle; the identification once. */
+    CHECK(m.raw[GB_EGS_GEAR].status == GB_OK && sim.asked[GB_EGS_GEAR] == sim.asked[GB_POSITION]);
+    CHECK(m.raw[GB_EGS_ENGINE].status == GB_OK && sim.asked[GB_EGS_ENGINE] == sim.asked[GB_POSITION]);
+    CHECK(gb_egs_rpm(&m, now, &rpm) && rpm == 1600);
     CHECK(sim.asked[GB_EGS_IDENT] == 1 && m.raw[GB_EGS_IDENT].status == GB_OK);
-    CHECK(logged("EGS ident: 18 22F150 -> 62F1500F14B8"));
+    CHECK(logged("EGS ident: 18 22F150 -> 62F1500F14B0"));
     /* The guesses: 5881 answers, 564F and 63 D031 are refused once and not asked again. */
     CHECK(m.raw[GB_DDE_GEAR].status == GB_OK && m.raw[GB_DDE_GEAR].data[0] == 4);
     CHECK(sim.asked[GB_DDE_GEAR] == sim.asked[GB_KICKDOWN]);
     CHECK(m.raw[GB_DDE_GEAR_INT].status == GB_OFF && m.raw[GB_DDE_GEAR_INT].nrc == 0x31);
     CHECK(sim.asked[GB_DDE_GEAR_INT] == 1 && sim.asked[GB_HU_GEAR] == 1 && m.raw[GB_HU_GEAR].status == GB_OFF);
+    CHECK(logged("DDE gear int: off, NRC 31, reply 7F2231"));
     CHECK(count_logged("probe: DDE gear 04 t ") == 1);
-    CHECK(logged("ratio gear 4 steady 0 sel 0503 pos 0004"));
+    CHECK(logged("ratio gear 4 steady 0 pos 0004 da2e 0004"));
     /* A trace line once the ratio has held for a second; no more while nothing changes, but every 10 s. */
-    CHECK(logged("sel 0503 pos 0004 tur 2000 out 1200 r 1.667 g 4 steady 4 eng 1600 lu 0003 kd 0003 br 0003 atf 0076 "
-                 "5881 04 564F off cic off scan idle"));
+    CHECK(logged("pos 0004 da2e 0004 tur 2000 out 1200 r 1.667 g 4 steady 4 eng 1600 egs 1600 lu 0003 kd 0003 br 0003 "
+                 "atf 0076 5881 04 564F off cic off scan idle"));
     CHECK(count_logged("trace: ") >= 2 && count_logged("trace: ") <= 3);
     CHECK(m.scan.state == SCAN_IDLE && m.scan.steady[3] >= 34 && m.scan.steady[2] == 0 && m.scan.cands == 0);
     CHECK(sim.bad_steps == 0);
@@ -455,8 +461,8 @@ static void test_engine_dynamic(void)
     CHECK(gb_engine_rpm(&m, now, &rpm) && rpm == 1600);
     CHECK(sim.directs == 1 && sim.defines == 1 && sim.clears == 1);
     CHECK(sim.dynamic_reads >= 18);
-    CHECK(logged("now dynamic DID F304"));
-    CHECK(logged("Engine rpm: 12 22F304 -> 62F3040C80"));
+    CHECK(logged("now dynamic DID F303"));
+    CHECK(logged("Engine rpm: 12 22F303 -> 62F3030C80"));
     CHECK(m.raw[GB_ENGINE].fail == 1);
 }
 
@@ -487,8 +493,9 @@ static void test_engine_define_refused(void)
     m = snapshot();
     CHECK(m.raw[GB_ENGINE].status == GB_OFF && m.raw[GB_ENGINE].nrc == 0x31);
     CHECK(sim.directs == 1 && sim.defines == 1);
-    CHECK(sim.asked[GB_SELECTOR] >= 18 && m.link == GB_LINK_OK);
-    CHECK(logged("Engine rpm: off, NRC 31"));
+    CHECK(sim.asked[GB_POSITION] >= 18 && m.link == GB_LINK_OK);
+    /* The reply bytes tell the refused definition (2C) from a refused read (22). */
+    CHECK(logged("Engine rpm: off, NRC 31, reply 7F2C31"));
 }
 
 static void test_engine_bad_reply(void)
@@ -533,15 +540,15 @@ static void test_egs_silent(void)
     reader_show();
     m = snapshot();
     /* Silent: one EGS read per cycle at 1000, 3600, 7140 and 13700; answering again from 20240. */
-    CHECK(m.link == GB_LINK_OK && m.raw[GB_SELECTOR].status == GB_OK);
+    CHECK(m.link == GB_LINK_OK && m.raw[GB_POSITION].status == GB_OK);
     CHECK(logged("link: gearbox not answering"));
     CHECK(logged("link: gearbox answering"));
     CHECK(gb_engine_rpm(&m, now, &rpm));
-    CHECK(sim.asked[GB_SELECTOR] >= 42 && sim.asked[GB_SELECTOR] <= 45);
-    /* A silent selector ends the cycle: no lever or speeds read after it. */
+    CHECK(sim.asked[GB_POSITION] >= 42 && sim.asked[GB_POSITION] <= 45);
+    /* A silent lever read ends the cycle: no EGS gear or speeds read after it. */
     CHECK(sim.silent_reads == 4);
-    CHECK(sim.asked[GB_SELECTOR] - sim.asked[GB_SPEEDS] >= 4 && sim.asked[GB_SELECTOR] - sim.asked[GB_SPEEDS] <= 5);
-    CHECK(sim.asked[GB_POSITION] == sim.asked[GB_SPEEDS]);
+    CHECK(sim.asked[GB_POSITION] - sim.asked[GB_SPEEDS] >= 4 && sim.asked[GB_POSITION] - sim.asked[GB_SPEEDS] <= 5);
+    CHECK(sim.asked[GB_EGS_GEAR] == sim.asked[GB_SPEEDS]);
 }
 
 static void test_egs_silent_backoff(void)
@@ -553,7 +560,7 @@ static void test_egs_silent_backoff(void)
     reader_show();
     m = snapshot();
     CHECK(m.link == GB_LINK_SILENT);
-    CHECK(m.raw[GB_SELECTOR].status == GB_SILENT && m.raw[GB_SPEEDS].status == GB_NOT_ASKED);
+    CHECK(m.raw[GB_POSITION].status == GB_SILENT && m.raw[GB_SPEEDS].status == GB_NOT_ASKED);
     /* 1000: no answer in 1.5 s, the DDE reads, nap 1 s; 3600: nap 2 s; 7140: nap 5 s, cut by the end. */
     CHECK(sim.egs_queries == 3);
     CHECK(sim.asked[GB_ENGINE] == 3 && m.raw[GB_ENGINE].status == GB_OK);
@@ -568,10 +575,10 @@ static void test_no_car(void)
     reader_show();
     m = snapshot();
     CHECK(logged("link: no connection to the car (reason 81 no car)"));
-    CHECK(m.link == GB_LINK_OK && m.raw[GB_SELECTOR].status == GB_OK);
+    CHECK(m.link == GB_LINK_OK && m.raw[GB_POSITION].status == GB_OK);
     /* While there is no car, one request per cycle: 1000, 2020, 4040; the car is back at 9060. */
     CHECK(sim.asked[GB_SPEEDS] >= 40);
-    CHECK(sim.asked[GB_SELECTOR] - sim.asked[GB_SPEEDS] == 3);
+    CHECK(sim.asked[GB_POSITION] - sim.asked[GB_SPEEDS] == 3);
 }
 
 static void test_no_service(void)
@@ -583,7 +590,7 @@ static void test_no_service(void)
     sim.no_service = 1;
     reader_show();
     m = snapshot();
-    CHECK(m.link == GB_LINK_NO_SERVICE && m.raw[GB_SELECTOR].status == GB_NO_CAR);
+    CHECK(m.link == GB_LINK_NO_SERVICE && m.raw[GB_POSITION].status == GB_NO_CAR);
     CHECK(sim.queries <= 4);
     gb_session_init(&s);
     gb_frame(&m, &s, now, &f);
@@ -643,9 +650,9 @@ static void test_guesses(void)
     CHECK(m.raw[GB_HU_GEAR].status == GB_OFF && sim.asked[GB_HU_GEAR] == 2);
     CHECK(logged("CIC gear: refused by CFW (address not allowed)"));
     CHECK(m.link == GB_LINK_OK && !logged("link: diagnosis service missing"));
-    /* Without DA27 the lever comes from DA2E alone. */
+    /* Without DA27 the gear of the EGS and the speeds are still read and logged. */
     CHECK(m.raw[GB_POSITION].status == GB_OFF);
-    CHECK(logged("sel: DA2E 0503 DA27 off turbine 2000"));
+    CHECK(logged("gear: DA27 off DA2E 0004 turbine 2000"));
 
     reset(14000);
     sim.hu_gear = GUESS_SILENT;
@@ -680,12 +687,12 @@ static void test_scan(void)
     reader_show();
     m = snapshot();
     CHECK(sim.bad_steps == 0);
-    CHECK(logged("scan: start, EGS DIDs DA00 to DAFF without the 9 read anyway"));
+    CHECK(logged("scan: start, EGS DIDs DA00 to DAFF without the 10 read anyway"));
     CHECK(logged("scan: DA0C found, 2 bytes 2005"));
     CHECK(logged("scan: DA61 no answer, asked again"));
     CHECK(logged("scan: DA61 no answer twice, skipped"));
     CHECK(logged("link: no connection to the car"));
-    CHECK(logged(": 3 found, 1 without answer, 0 bad, 0 not kept; NRC 31 x243"));
+    CHECK(logged(": 3 found, 1 without answer, 0 bad, 0 not kept; NRC 31 x242"));
     CHECK(logged("scan: watching 3 DIDs"));
     CHECK(logged("scan: DA0D changed on 19 of 20 reads: no longer asked"));
     /* Each DID once while finding, but the reads asked anyway; DA61 twice; the found ones again while watching,
@@ -719,6 +726,15 @@ static void test_scan(void)
     /* No more scan reads once stopped. */
     CHECK(sim.last_scan >= 69000u && sim.last_scan < 70600u);
     CHECK(log_count < LOG_MAX);
+    /* The gear of the EGS is matched against the ratio; the engine rpm of the EGS is not a gear. */
+    {
+        unsigned gear = 0, engine = 0;
+        for (k = 0; k < hunt.match.count; ++k) {
+            gear += hunt.match.slot[k].did == EGS_DID_GEAR;
+            engine += hunt.match.slot[k].did == EGS_DID_ENGINE;
+        }
+        CHECK(gear == 1 && engine == 0);
+    }
 }
 
 /* A buffer of 2 n + 1 holds all n bytes; a shorter one holds whole bytes only. */

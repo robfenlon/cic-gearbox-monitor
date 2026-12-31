@@ -9,7 +9,7 @@
     "repository": "josemalm32/cic-live-monitor",
     "commit": "5bb6843b8b000ec8e73a667f9acf302bed4cb8c6",
     "path": "profiles/ef.inc",
-    "used": "STATUS_MOTORDREHZAHL of the UDS DDE7 profiles: DID 5955, 2 bytes at position 1, x 0.5 rpm"
+    "used": "STATUS_MOTORDREHZAHL of the UDS DDE7 profiles: DID 5955, 2 bytes at position 1, x 0.5 rpm; its dynamic DID F303 of the D73N57E0 profile: 2C 03 F3 03, 2C 01 F3 03 59 55 01 02, 22 F3 03"
   },
   "egs_reads": {
     "repository": "OBDb/BMW-5-Series",

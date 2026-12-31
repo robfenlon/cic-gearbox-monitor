@@ -281,12 +281,12 @@ static void build_sources(void)
     int x = v.g->col[0], w = v.width - 64, y = 40 + (GB_READS - GB_MAIN_READS) * 33 + 2;
     unsigned i;
     box(p, 10, y, v.width - 54, 1, EDGE, 0);
-    v.lever_line = text(p, x, y + 8, w / 2 - 8, &lv_font_montserrat_14, TEXT, LV_TEXT_ALIGN_LEFT, "");
-    v.ratio_line = text(p, x + w / 2, y + 8, w / 2, &lv_font_montserrat_14, TEXT, LV_TEXT_ALIGN_LEFT, "");
-    v.scan_line = text(p, x, y + 30, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "");
-    v.steady_line = text(p, x, y + 52, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "");
+    v.lever_line = text(p, x, y + 6, w * 2 / 5 - 8, &lv_font_montserrat_14, TEXT, LV_TEXT_ALIGN_LEFT, "");
+    v.ratio_line = text(p, x + w * 2 / 5, y + 6, w - w * 2 / 5, &lv_font_montserrat_14, TEXT, LV_TEXT_ALIGN_LEFT, "");
+    v.scan_line = text(p, x, y + 26, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "");
+    v.steady_line = text(p, x, y + 46, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "");
     for (i = 0; i < GB_CANDIDATES; ++i)
-        v.cand[i] = text(p, x, y + 80 + (int)i * 22, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "");
+        v.cand[i] = text(p, x, y + 68 + (int)i * 20, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "");
     text(p, x, 372, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT,
          "Turn: page    Push: start or stop the EGS scan    Back: close");
 }

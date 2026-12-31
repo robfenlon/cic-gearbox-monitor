@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.1
+
+From the first car test of 0.2.0, in a 2010 F10 with an N57 diesel (EGS SGBD index 0F14B0).
+
+- Fixed: the engine rpm stayed off. The DDE refused the direct read `22 5955` and the dynamic DID F304. The app now uses
+  the dynamic DID F303, as Live Monitor does for the N57 DDE.
+- DA2E is the gear that the EGS has engaged, not the selector and mode: 01 in P, N, D and 1st, 02 in 2nd, 0A in R. Page
+  3 shows it as `EGS gear` in its table and in the ratio line, next to the gear from the ratio. DA2E no longer gives the
+  lever position, and page 1 no longer shows `SPORT` or `MODE xx`.
+- The lever comes from DA27 only (1 P, 2 R, 3 N, 4 D, confirmed on the F10). A doubted DA27 shows `SEL ?`. The
+  Position row moves to page 2.
+- New read EGS `22 DA34`, shown on page 3 as `EGS rpm` and in the `trace:` lines as `egs`: probably the engine rpm,
+  about 680 at idle. Logged to compare it with the engine rpm of the DDE.
+- Log: a refusal now logs its reply bytes, for example `Engine rpm: off, NRC 31, reply 7F2C31`. The `sel:` lines are now
+  `gear:` lines with the DA27 and DA2E bytes; the `trace:` and `probe:` lines show `pos` and `da2e`.
+- The EGS scan skips 10 DIDs that the app reads anyway, DA34 included. The matcher leaves out DA34.
+
 ## 0.2.0
 
 - Lever position from the EGS read DA27 (1 P, 2 R, 3 N, 4 D, as measured on an F30), with DA2E as the fallback. The app

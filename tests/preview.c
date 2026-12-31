@@ -59,6 +59,8 @@ static void engine(int rpm)
     uint8_t b[2];
     be16(b, rpm * 2);
     put(GB_ENGINE, 60, b, 2);
+    be16(b, rpm - 6);
+    put(GB_EGS_ENGINE, 70, b, 2);
 }
 
 static void temperature(unsigned read, int celsius)
@@ -84,8 +86,8 @@ static void driving(void)
     s.slip_max = 120;
     s.have_atf_max = s.have_slip_max = 1;
     m.link = GB_LINK_OK;
-    PUT(GB_SELECTOR, 40, 0x05, EGS_MODE_DRIVE);
-    PUT(GB_POSITION, 60, 0x00, EGS_POS_DRIVE);
+    PUT(GB_POSITION, 40, 0x00, EGS_POS_DRIVE);
+    PUT(GB_EGS_GEAR, 60, 0x00, 0x04);
     speeds(1850, 1110);
     engine(1890);
     PUT(GB_LOCKUP, 20, 0x00, EGS_LOCKUP_CLOSED_LOW);
@@ -94,7 +96,7 @@ static void driving(void)
     temperature(GB_ATF, 78);
     temperature(GB_OIL, 92);
     PUT(GB_TIMES, 42000, 0x00, 0x00, 0x5D, 0xC0, 0x00, 0x00, 0x2E, 0xE0, 0x00, 0x00, 0x0F, 0xA0);
-    PUT(GB_EGS_IDENT, 90000, 0x0F, 0x14, 0xB8);
+    PUT(GB_EGS_IDENT, 90000, 0x0F, 0x14, 0xB0);
     PUT(GB_DDE_GEAR, 300, 0x04);
     refuse(GB_DDE_GEAR_INT, GB_OFF, 0x31);
     refuse(GB_HU_GEAR, GB_OFF, 0);
@@ -103,7 +105,7 @@ static void driving(void)
 static void sport(void)
 {
     driving();
-    PUT(GB_SELECTOR, 40, 0x05, EGS_MODE_SPORT);
+    PUT(GB_EGS_GEAR, 60, 0x00, 0x02);
     speeds(4100, 1300);
     engine(4180);
     PUT(GB_LOCKUP, 20, 0x00, EGS_LOCKUP_CONTROL_HIGH);
@@ -117,8 +119,8 @@ static void parked(void)
     memset(&m, 0, sizeof m);
     gb_session_init(&s);
     m.link = GB_LINK_OK;
-    PUT(GB_SELECTOR, 40, 0x00, EGS_MODE_DRIVE);
-    PUT(GB_POSITION, 60, 0x00, EGS_POS_PARK);
+    PUT(GB_POSITION, 40, 0x00, EGS_POS_PARK);
+    PUT(GB_EGS_GEAR, 60, 0x00, 0x01);
     speeds(745, 0); /* in P the turbine turns freely with the engine */
     engine(760);
     PUT(GB_LOCKUP, 20, 0x00, EGS_LOCKUP_OPEN);
@@ -134,8 +136,9 @@ static void silent(void)
     memset(&m, 0, sizeof m);
     gb_session_init(&s);
     m.link = GB_LINK_SILENT;
-    refuse(GB_SELECTOR, GB_SILENT, 0);
+    refuse(GB_POSITION, GB_SILENT, 0);
     engine(820);
+    memset(&m.raw[GB_EGS_ENGINE], 0, sizeof m.raw[GB_EGS_ENGINE]);
 }
 
 static void raw(void)

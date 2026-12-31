@@ -10,7 +10,7 @@
 #define CYCLE_MS 250u           /* shortest cycle: the service is shared with other apps */
 #define SLICE_MS 100u
 #define LOG_CHANGES_MAX 600u    /* status changes logged per process */
-#define LOG_SELECTOR_MAX 300u   /* sel: lines per process */
+#define LOG_GEAR_MAX 300u       /* gear: lines per process */
 #define LOG_PROBE_MAX 600u      /* probe: lines per process */
 #define LOG_TRACE_MAX 3000u     /* trace: lines per process */
 #define LOG_SCAN_MAX 3000u      /* scan: lines about single DIDs, per process */
@@ -31,9 +31,9 @@ static const uint32_t backoff_ms[] = {1000u, 2000u, 5000u};
 #define BACKOFF_STEPS (sizeof backoff_ms / sizeof backoff_ms[0])
 
 /* Order of the reads within a cycle: what the gear needs comes first, the guesses last. */
-static const uint8_t order[GB_READS] = {GB_SELECTOR, GB_POSITION, GB_SPEEDS, GB_LOCKUP,    GB_ENGINE,
-                                        GB_KICKDOWN, GB_BRAKE,    GB_ATF,    GB_OIL,       GB_TIMES,
-                                        GB_EGS_IDENT, GB_DDE_GEAR, GB_DDE_GEAR_INT, GB_HU_GEAR};
+static const uint8_t order[GB_READS] = {GB_POSITION, GB_EGS_GEAR, GB_SPEEDS, GB_LOCKUP,    GB_ENGINE,
+                                        GB_EGS_ENGINE, GB_KICKDOWN, GB_BRAKE, GB_ATF,     GB_OIL,
+                                        GB_TIMES,    GB_EGS_IDENT, GB_DDE_GEAR, GB_DDE_GEAR_INT, GB_HU_GEAR};
 
 static const char *const period_name[] = {"every cycle", "every second cycle", "every 5 s", "every 60 s", "once"};
 static const char *const scan_state_name[] = {"idle", "find", "watch", "stop"};
@@ -55,7 +55,7 @@ static struct Job {
     uint8_t defined;            /* the dynamic DID holds the engine rpm */
     uint8_t answered, abort_link, speeds_asked;
     uint8_t answered_ecu, silent_ecu; /* ECU_* bits, this cycle */
-    char lever[40];             /* DA2E and DA27 as last logged */
+    char lever[40];             /* DA27 and DA2E as last logged */
     CfwCarReply reply;
 } job;
 
@@ -85,7 +85,7 @@ static struct {
 /* For the whole process. */
 static struct {
     uint8_t first[GB_READS], gone[GB_READS], listed;
-    unsigned changes, selectors, probes, traces, scans;
+    unsigned changes, gears, probes, traces, scans;
     uint8_t probe_size[GB_READS], probe_muted[GB_READS];
     uint8_t probe_last[GB_READS][MATCH_BYTES];
     uint16_t probe_reads[GB_READS], probe_changes[GB_READS];
@@ -134,6 +134,13 @@ static int has_other(unsigned i)
 static unsigned did_of(const uint8_t *b)
 {
     return (unsigned)b[1] << 8 | b[2];
+}
+
+/* The search for a gear byte follows every read but the speeds it is measured by, the two engine rpms and the
+ * identification. */
+static int matched(unsigned i)
+{
+    return i != GB_SPEEDS && i != GB_ENGINE && i != GB_EGS_ENGINE && i != GB_EGS_IDENT;
 }
 
 static void scan_info(GbScanInfo *s)
@@ -191,10 +198,10 @@ static void brief(const struct Job *j, unsigned i, char *out, unsigned cap)
 
 static void lever_text(const struct Job *j, char *out, unsigned cap)
 {
-    char sel[12], pos[12];
-    brief(j, GB_SELECTOR, sel, sizeof sel);
+    char pos[12], gear[12];
     brief(j, GB_POSITION, pos, sizeof pos);
-    snprintf(out, cap, "sel %s pos %s", sel, pos);
+    brief(j, GB_EGS_GEAR, gear, sizeof gear);
+    snprintf(out, cap, "pos %s da2e %s", pos, gear);
 }
 
 static void log_list(void)
@@ -222,6 +229,10 @@ static void log_change(unsigned i, const GbRaw *r, unsigned old_status, unsigned
     if (r->status == GB_BAD) {
         hex(reply->bytes, reply->size < LOG_HEX_MAX ? reply->size : LOG_HEX_MAX, bytes, sizeof bytes);
         cfw_log("%s: %s, %lu bytes %s", gb_reads[i].name, text, (unsigned long)reply->size, bytes);
+    } else if (r->nrc && reply->size) {
+        /* 7F and the service refused: for the engine rpm, 2C is the definition and 22 the read. */
+        hex(reply->bytes, reply->size < LOG_HEX_MAX ? reply->size : LOG_HEX_MAX, bytes, sizeof bytes);
+        cfw_log("%s: %s, reply %s", gb_reads[i].name, text, bytes);
     } else {
         cfw_log("%s: %s", gb_reads[i].name, text);
     }
@@ -483,7 +494,7 @@ static int ask(struct Job *j, unsigned i)
     }
     log_change(i, r, old_status, old_nrc, reply);
     if (fresh) {
-        if (i != GB_SPEEDS && i != GB_ENGINE && i != GB_EGS_IDENT) queue(info->ecu, info->did, r->data, r->size);
+        if (matched(i)) queue(info->ecu, info->did, r->data, r->size);
         if (info->probe) log_probe(j, i, now);
     }
     if (i == GB_SPEEDS) {
@@ -494,22 +505,23 @@ static int ask(struct Job *j, unsigned i)
     return outcome;
 }
 
+/* The lever and the gear of the EGS, with the ratio, each time either changes. */
 static void log_lever(struct Job *j, uint32_t now)
 {
-    char sel[12], pos[12], key[sizeof j->lever];
+    char pos[12], gear[12], key[sizeof j->lever];
     int turbine, output;
-    brief(j, GB_SELECTOR, sel, sizeof sel);
     brief(j, GB_POSITION, pos, sizeof pos);
-    snprintf(key, sizeof key, "%s %s", sel, pos);
+    brief(j, GB_EGS_GEAR, gear, sizeof gear);
+    snprintf(key, sizeof key, "%s %s", pos, gear);
     if (!strcmp(key, j->lever)) return;
     memcpy(j->lever, key, sizeof key);
-    if (!capped(&told.selectors, LOG_SELECTOR_MAX, "sel")) return;
+    if (!capped(&told.gears, LOG_GEAR_MAX, "gear")) return;
     if (gb_speeds(&j->m, now, &turbine, &output)) {
         unsigned ratio = gb_ratio_x1000(turbine, output);
-        cfw_log("sel: DA2E %s DA27 %s turbine %d output %d ratio %u.%03u gear %u", sel, pos, turbine, output,
+        cfw_log("gear: DA27 %s DA2E %s turbine %d output %d ratio %u.%03u gear %u", pos, gear, turbine, output,
                 ratio / 1000u, ratio % 1000u, gb_gear_of(turbine, output));
     } else {
-        cfw_log("sel: DA2E %s DA27 %s no speeds", sel, pos);
+        cfw_log("gear: DA27 %s DA2E %s no speeds", pos, gear);
     }
 }
 
@@ -517,8 +529,8 @@ static void log_lever(struct Job *j, uint32_t now)
 static void trace(const struct Job *j, uint32_t now)
 {
     static const char *const links[] = {"start", "ok", "silent", "nocar", "noservice"};
-    char lever[40], speeds[32], ratio[24], engine[12], lockup[12], kickdown[12], brake[12], atf[12], g1[12],
-        g2[12], cic[12], body[sizeof told.trace];
+    char lever[40], speeds[32], ratio[24], engine[12], egs[12], lockup[12], kickdown[12], brake[12], atf[12],
+        g1[12], g2[12], cic[12], body[sizeof told.trace];
     int turbine, output, rpm;
     if (told.traced && (uint32_t)(now - told.trace_ms) < TRACE_MIN_MS) return;
     lever_text(j, lever, sizeof lever);
@@ -535,6 +547,8 @@ static void trace(const struct Job *j, uint32_t now)
     }
     if (gb_engine_rpm(&j->m, now, &rpm)) snprintf(engine, sizeof engine, "%d", rpm);
     else brief(j, GB_ENGINE, engine, sizeof engine);
+    if (gb_egs_rpm(&j->m, now, &rpm)) snprintf(egs, sizeof egs, "%d", rpm);
+    else brief(j, GB_EGS_ENGINE, egs, sizeof egs);
     brief(j, GB_LOCKUP, lockup, sizeof lockup);
     brief(j, GB_KICKDOWN, kickdown, sizeof kickdown);
     brief(j, GB_BRAKE, brake, sizeof brake);
@@ -543,9 +557,9 @@ static void trace(const struct Job *j, uint32_t now)
     brief(j, GB_DDE_GEAR_INT, g2, sizeof g2);
     brief(j, GB_HU_GEAR, cic, sizeof cic);
     snprintf(body, sizeof body,
-             "link %s %s %s %s steady %u eng %s lu %s kd %s br %s atf %s 5881 %s 564F %s cic %s scan %s",
+             "link %s %s %s %s steady %u eng %s egs %s lu %s kd %s br %s atf %s 5881 %s 564F %s cic %s scan %s",
              links[j->m.link <= GB_LINK_NO_SERVICE ? j->m.link : 0], lever, speeds, ratio, hunt.stable, engine,
-             lockup, kickdown, brake, atf, g1, g2, cic, scan_state_name[hunt.scan.state & 3u]);
+             egs, lockup, kickdown, brake, atf, g1, g2, cic, scan_state_name[hunt.scan.state & 3u]);
     if (told.traced && !strcmp(body, told.trace) && (uint32_t)(now - told.trace_ms) < TRACE_BEAT_MS) return;
     memcpy(told.trace, body, sizeof body);
     told.trace_ms = now;
@@ -763,7 +777,7 @@ static void hunt_init(void)
         const GbReadInfo *info = &gb_reads[i];
         if (info->ecu == EGS_ADDRESS && info->did >= SCAN_FIRST && info->did <= SCAN_LAST)
             scan_exclude(&hunt.scan, info->did);
-        if (i != GB_SPEEDS && i != GB_ENGINE && i != GB_EGS_IDENT) match_add(&hunt.match, info->ecu, info->did);
+        if (matched(i)) match_add(&hunt.match, info->ecu, info->did);
     }
     hunt.fixed = hunt.match.count;
     hunt.ready = 1;

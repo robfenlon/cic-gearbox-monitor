@@ -6,7 +6,8 @@ modified versions, include the required notice above and the license text or its
 
 The required notice comes from the works Gearbox Monitor is based on:
 
-- The engine speed read of the DDE (22 5955, value / 2 rpm) comes from profiles/ef.inc of cic-live-monitor
+- The engine speed read of the DDE (22 5955, value / 2 rpm) and its dynamic DID F303 (2C 03 F3 03,
+  2C 01 F3 03 59 55 01 02) come from profiles/ef.inc of cic-live-monitor
   (https://github.com/josemalm32/cic-live-monitor, commit 5bb6843b8b000ec8e73a667f9acf302bed4cb8c6).
 - app.so is built against the CFW SDK (https://github.com/josemalm32/cic-plugin-framework, release v0.12.0).
 
@@ -18,6 +19,7 @@ CC BY-SA 4.0.
 
 Facts, not code: the lever position read EGS DA27, its coding, the DA2E values and the SGBD index read F150 in
 app/egs.h are taken from measurements on an F30 LCI published by iDriveDeck (https://github.com/inotbarnacle/iDriveDeck).
-No code or text of iDriveDeck is used.
+No code or text of iDriveDeck is used. The DA2E and DA34 values in app/egs.h were measured on a 2010 F10 with
+Gearbox Monitor 0.2.0.
 
 CFW, cic-live-monitor, OBDb, iDriveDeck and their dependencies retain their respective licenses.

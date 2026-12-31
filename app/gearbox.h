@@ -9,17 +9,16 @@
 #include "scan.h"
 
 /* The first GB_MAIN_READS show on the raw page, the others on the gear sources page. */
-enum { GB_SELECTOR, GB_SPEEDS, GB_ENGINE, GB_LOCKUP, GB_KICKDOWN, GB_BRAKE, GB_ATF, GB_OIL, GB_TIMES,
-       GB_POSITION, GB_DDE_GEAR, GB_DDE_GEAR_INT, GB_HU_GEAR, GB_EGS_IDENT, GB_READS };
-#define GB_MAIN_READS GB_POSITION
+enum { GB_POSITION, GB_SPEEDS, GB_ENGINE, GB_LOCKUP, GB_KICKDOWN, GB_BRAKE, GB_ATF, GB_OIL, GB_TIMES,
+       GB_EGS_GEAR, GB_EGS_ENGINE, GB_DDE_GEAR, GB_DDE_GEAR_INT, GB_HU_GEAR, GB_EGS_IDENT, GB_READS };
+#define GB_MAIN_READS GB_EGS_GEAR
 
 /* How often a read is asked. GB_ONCE: until it is answered, again after GB_ONCE_RETRY_MS. */
 enum { GB_EVERY, GB_ALTERNATE, GB_SLOW, GB_RARE, GB_ONCE };
 
-/* Where the lever position comes from. */
-enum { GB_SOURCE_NONE, GB_SOURCE_POSITION, GB_SOURCE_SELECTOR };
+/* Where the lever position comes from: DA27, or nowhere. */
+enum { GB_SOURCE_NONE, GB_SOURCE_POSITION };
 #define GB_DOUBT_POSITION (1u << GB_SOURCE_POSITION)
-#define GB_DOUBT_SELECTOR (1u << GB_SOURCE_SELECTOR)
 
 /* Result of the last attempt of a read. */
 enum { GB_NOT_ASKED, GB_OK, GB_NRC, GB_SILENT, GB_BAD, GB_OFF, GB_NO_CAR };
@@ -52,10 +51,12 @@ enum { GB_PILL_OFF, GB_PILL_ON, GB_PILL_UNKNOWN };
 #define GB_HOLD_MS 1000u               /* a gear stays on screen this long without a new match, as during a shift */
 #define GB_MOVING_RPM 100              /* output shaft rpm below which no gear is worked out */
 #define GB_DOUBT_RPM 300               /* output shaft rpm at which P cannot be true */
-#define GB_DOUBT_REPLIES 3u            /* speed replies in a row that contradict a lever source */
+#define GB_DOUBT_REPLIES 3u            /* speed replies in a row that contradict the lever */
 #define GB_SAME_CYCLE_MS 1000u         /* a lever reply and a speed reply this close come from one cycle */
 #define GB_CANDIDATES 3u
-#define GB_DYNAMIC_DID 0xF304u         /* F303 is left to Live Monitor and DPF Alert */
+/* As Live Monitor and DPF Alert: the N57 DDE refused F304. CFW keeps one owner of the dynamic DIDs per control unit,
+ * so another DID would not keep the apps apart anyway. */
+#define GB_DYNAMIC_DID 0xF303u
 
 typedef struct GbReadInfo {
     const char *name;  /* for the raw page and the log */
@@ -100,7 +101,7 @@ typedef struct GbSession {
     uint32_t gear_ms;            /* time of the reply it came from */
     uint16_t speeds_seen, engine_seen, atf_seen; /* ok counts of the replies already counted */
     uint8_t doubted;             /* GB_DOUBT_*: sources that contradicted the speeds */
-    uint8_t against[GB_SOURCE_SELECTOR + 1]; /* contradicting speed replies in a row, by source */
+    uint8_t against;             /* speed replies in a row that contradict DA27 */
     uint8_t source;              /* GB_SOURCE_* of the lever after the last update */
 } GbSession;
 
@@ -131,28 +132,27 @@ typedef struct GbFrame {
     GbRowText row[GB_READS];
     char method[48];
     /* gear sources page */
-    char lever_line[64], ratio_line[64], scan_line[64], steady_line[80];
+    char lever_line[64], ratio_line[80], scan_line[64], steady_line[80];
     char cand[GB_CANDIDATES][96];
     uint8_t scan_tone, cand_tone[GB_CANDIDATES];
 } GbFrame;
 
 /* Decoding. Each returns 1 with a value that is fresh at now, 0 otherwise. */
 int gb_fresh(const GbModel *m, unsigned read, uint32_t now);
-int gb_selector(const GbModel *m, uint32_t now, unsigned *selector, unsigned *mode);
 int gb_speeds(const GbModel *m, uint32_t now, int *turbine, int *output);
 int gb_engine_rpm(const GbModel *m, uint32_t now, int *rpm);
+int gb_egs_gear(const GbModel *m, uint32_t now, char *gear);   /* DA2E as '1'..'8' or 'R'; 0 for other values */
+int gb_egs_rpm(const GbModel *m, uint32_t now, int *rpm);      /* DA34, a guess */
 int gb_temperature(const GbModel *m, unsigned read, uint32_t now, int *celsius);
 int gb_second_byte(const GbModel *m, unsigned read, uint32_t now, unsigned *value);
 int gb_times(const GbModel *m, uint32_t now, uint32_t times[3]);
 
 int gb_position(const GbModel *m, uint32_t now, unsigned *position);  /* byte 1 of DA27 */
-unsigned gb_lever_of_selector(unsigned selector);  /* GB_LEVER_* */
 unsigned gb_lever_of_position(unsigned position);  /* GB_LEVER_* */
-/* The lever from the first source that answers with a known value and has not been doubted. */
+/* The lever from DA27 when it answers with a known value and has not been doubted. */
 unsigned gb_lever(const GbModel *m, const GbSession *s, uint32_t now, unsigned *source);
 const char *gb_source_name(unsigned source);
 
-int gb_is_drive(unsigned selector);
 unsigned gb_gear_of(int turbine, int output);       /* 1..8 from the ratio, 0 when none is near */
 unsigned gb_ratio_x1000(int turbine, int output);   /* 0 when output is too slow */
 unsigned gb_unsupported(unsigned nrc);              /* NRC 11, 12, 31: the ECU does not have the read */

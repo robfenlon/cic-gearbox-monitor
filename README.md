@@ -5,7 +5,7 @@ the ZF 8HP automatic gearbox: the gear, the lever position, the ATF temperature,
 and the slip of the torque converter. It reads them from the gearbox control unit (the EGS) and the engine rpm from the
 diesel engine control unit (the DDE).
 
-Version 0.2.0 also tries other sources of the gear, and can scan the EGS for a byte that holds the gear. These are
+The app also tries other sources of the gear, and can scan the EGS for a byte that holds the gear. These are
 experiments: their results go to the log, so that a later version can use the source that works.
 
 ![Main page, 800x480](docs/preview-800x480.png)
@@ -20,24 +20,25 @@ The pictures are host previews with sample values, not photos from a car.
 
 | Panel | Shows |
 |---|---|
-| Gear | The gear in a 7-segment digit: `P`, `r`, `n`, `d` or `1` to `8`. Under it the P R N D strip, `SPORT` in S mode, and the KICKDOWN and BRAKE lights. |
+| Gear | The gear in a 7-segment digit: `P`, `r`, `n`, `d` or `1` to `8`. Under it the P R N D strip, and the KICKDOWN and BRAKE lights. |
 | ATF temperature | A 0 to 150 °C gauge with cold, normal, warm and hot zones. Under it the highest ATF temperature of the session and the engine oil temperature from the EGS. |
 | Speeds | Engine, turbine (converter output) and output shaft rpm, and the slip: engine minus turbine rpm. The caption shows the highest slip of the session while driving. Under it the state of the converter lock-up clutch. |
 | Time in | The shares of time in D, S and M that the EGS has counted. |
 
-The lever position (P, R, N or D) comes from the EGS read DA27. If DA27 has no known value, it comes from the selector
-read DA2E.
+The lever position (P, R, N or D) comes from the EGS read DA27: 1 P, 2 R, 3 N and 4 D in the second byte, as measured
+on a 2010 F10 and an F30. Another value shows as `SEL xx` under the digit, with no lever position.
 
-The app does not trust either read blindly. While the output shaft turns at 300 rpm or more, P cannot be true, and R
-cannot be true if the speeds match a forward gear. If a read says so on 3 speed replies in a row, the app stops using
-that read for the lever for as long as the app runs. Page 3 shows which read is in use.
+The app does not trust DA27 blindly. While the output shaft turns at 300 rpm or more, P cannot be true, and R cannot be
+true if the speeds match a forward gear. If DA27 says so on 3 speed replies in a row, the app stops using it for the
+lever for as long as the app runs, and shows `SEL ?`. Page 3 shows whether DA27 is in use.
 
-The gear number is not read from the EGS. The app works it out from the turbine and output speeds. The output shaft must
-turn at 100 rpm or more, and the ratio of the two speeds must be within 3 % of a gear ratio of the first-generation 8HP:
-4.714, 3.143, 2.106, 1.667, 1.285, 1.000, 0.839 or 0.667. The 8HP45, 8HP55, 8HP70 and 8HP90 (BMW GA8HP45Z, GA8HP70Z and
-so on) share these ratios. The app shows the gear in D, and also when neither read gives a usable lever position. During
-a shift no ratio matches; the last gear stays on screen for 1 s, then the digit shows `d`. When the app has no lever
-position at all, the strip shows no letter and the digit shows `-` until a ratio matches.
+The gear number on page 1 is not read from the EGS. The app works it out from the turbine and output speeds. The output
+shaft must turn at 100 rpm or more, and the ratio of the two speeds must be within 3 % of a gear ratio of the
+first-generation 8HP: 4.714, 3.143, 2.106, 1.667, 1.285, 1.000, 0.839 or 0.667. The 8HP45, 8HP55, 8HP70 and 8HP90 (BMW
+GA8HP45Z, GA8HP70Z and so on) share these ratios. The app shows the gear in D, and also when DA27 gives no usable lever
+position. During a shift no ratio matches; the last gear stays on screen for 1 s, then the digit shows `d`. When the app
+has no lever position at all, the strip shows no letter and the digit shows `-` until a ratio matches. Page 3 shows the
+gear that the EGS reports in DA2E next to the gear from the ratio, so that one can be checked against the other.
 
 A value that the app has not read, or that is too old, shows `--`. Values read on each cycle expire after 3 s,
 temperatures after 15 s and the time shares after 3 min. The gauge has no needle without a temperature.
@@ -70,7 +71,8 @@ The table has the same columns as page 2, for these reads:
 
 | Row | Request | What it is |
 |---|---|---|
-| Position | `18: 22 DA27` | The lever position: 1 P, 2 R, 3 N, 4 D in the second byte. |
+| EGS gear | `18: 22 DA2E` | The gear that the EGS has engaged: 1 to 8 in the second byte, 0A in R. On a 2010 F10 it reads 01 in P, N and D at a standstill. Seen in R, 1st and 2nd only so far. |
+| EGS rpm | `18: 22 DA34` | Probably the engine rpm as the EGS sees it, 1 rpm per bit: about 680 at idle on a 2010 F10. Shown and logged to compare it with the engine rpm of the DDE. |
 | DDE gear | `12: 22 5881` | A gear that the DDE may report. The coding is unknown. |
 | DDE gear int | `12: 22 564F` | Another gear that the DDE may report. The coding is unknown. |
 | CIC gear | `63: 22 D031` | A gear that address 63, the head unit itself, may report. The coding is unknown. |
@@ -78,8 +80,9 @@ The table has the same columns as page 2, for these reads:
 
 Under the table:
 
-- `Lever from DA27`, `Lever from DA2E` or `Lever from none`, and the reads that the app no longer trusts.
-- The ratio of the speeds and the gear it matches.
+- `Lever from DA27` or `Lever from none`, and `doubted: DA27` when the app no longer trusts DA27.
+- The ratio of the speeds and the gear it matches, the gear from DA2E (`EGS gear 4`, or `DA2E` and its bytes for a value
+  without a known meaning), and the output shaft rpm.
 - The state of the EGS scan (see below).
 - `Steady cycles by gear`: how many cycles the app has seen in each gear, with the same ratio for at least 1 s.
 - Up to 3 candidates: bytes of the reads that follow the gear.
@@ -113,11 +116,12 @@ for the screen: they are only shown and logged.
 
 | Value | Control unit | Request | How often |
 |---|---|---|---|
-| Selector and mode | EGS (18) | `22 DA2E` | each cycle |
 | Lever position | EGS (18) | `22 DA27` | each cycle |
+| EGS gear | EGS (18) | `22 DA2E` | each cycle |
 | Turbine and output rpm | EGS (18) | `22 DA2A` | each cycle |
 | Converter lock-up | EGS (18) | `22 DA22` | each cycle |
-| Engine rpm | DDE (12) | `22 5955`, else dynamic DID F304 | each cycle |
+| Engine rpm | DDE (12) | `22 5955`, else dynamic DID F303 | each cycle |
+| EGS rpm | EGS (18) | `22 DA34` | each cycle |
 | Kickdown | EGS (18) | `22 DA1F` | every second cycle |
 | Brake switch | EGS (18) | `22 DA28` | every second cycle |
 | DDE gear | DDE (12) | `22 5881` | every second cycle |
@@ -135,9 +139,10 @@ background.
 When the EGS does not answer, the app waits 1 s, 2 s, then 5 s between cycles. When CFW has no connection to the car, it
 does the same and shows `No connection to the car`.
 
-The engine rpm is read with `22 5955`. If the DDE refuses that request, the app defines the dynamic DID F304 as the two
-bytes of 5955 (`2C 03 F3 04`, `2C 01 F3 04 59 55 01 02`) and reads F304 until the screen opens again. Live Monitor and
-DPF Alert use F303, so the blocks do not overlap.
+The engine rpm is read with `22 5955`. If the DDE refuses that request, the app defines the dynamic DID F303 as the two
+bytes of 5955 (`2C 03 F3 03`, `2C 01 F3 03 59 55 01 02`) and reads F303 until the screen opens again. These are the
+requests that Live Monitor uses for the N57 DDE. The DDE of a 2010 F10 refused both the direct read and the dynamic DID
+F304 that 0.2.0 used.
 
 The DDE gear, DDE gear int and CIC gear reads are guesses. A refusal or a missing answer only turns them off (see the
 statuses of page 3); it never changes the link state in the header.
@@ -148,7 +153,7 @@ The scan looks for EGS reads that the app does not know yet, and watches them fo
 starts only when you press the controller on page 3, and stops only when you press it again. Like all reads, it pauses
 15 s after you close the full screen, and goes on where it was when you open the screen again. It runs in two steps:
 
-1. **Find.** The app asks each EGS DID from DA00 to DAFF once, 8 per cycle, except the 9 that it reads anyway. A DID
+1. **Find.** The app asks each EGS DID from DA00 to DAFF once, 8 per cycle, except the 10 that it reads anyway. A DID
    without an answer is asked once more later, then skipped. This takes from about 15 s to a minute or two, depending
    on how fast the EGS answers and how many DIDs stay silent. Page 3 shows `EGS scan: finding, at DAxx, n found`.
 2. **Watch.** The app asks the DIDs that answered again, 4 per cycle, in turns. A DID that changes on more than half of
@@ -158,9 +163,9 @@ starts only when you press the controller on page 3, and stops only when you pre
 When you stop the scan, the log gets a summary with the final candidates.
 
 The matcher compares the first 8 data bytes of the reads with the gear worked out from the speeds. It takes all reads of
-pages 2 and 3 except the speeds, the engine rpm and the EGS ident, and the DIDs that the scan found. It runs with or
-without the scan, and uses only cycles in which the same gear has held for 1 s. The best matches show as candidates on
-page 3.
+pages 2 and 3 except the speeds, the two engine rpm reads and the EGS ident, and the DIDs that the scan found. It runs
+with or without the scan, and uses only cycles in which the same gear has held for 1 s. The best matches show as
+candidates on page 3.
 
 The scan adds up to 8 requests per cycle. Other apps that read the car at the same time get slower answers while it
 runs.
@@ -187,17 +192,20 @@ Turn on **Settings > CFW > Logging** to log to `logs/gearbox-monitor/plugin.log`
 
 - `read:` lines at the start: each read with its address, request, size and how often it is asked;
 - the first good answer of each read, with the request and the reply bytes, for example
-  `EGS ident: 18 22F150 -> 62F1500F14B8`;
-- each change of status of a read, and the bytes of a bad reply;
-- the link state of the EGS, and the switch of the engine rpm to F304;
-- a `sel:` line each time the DA2E or DA27 bytes change, with the turbine and output rpm, the ratio and the gear worked
-  out from it: `sel: DA2E 0503 DA27 0004 turbine 2000 output 1200 ratio 1.667 gear 4`;
-- `lever:` lines when the lever comes from another read, or when the app stops trusting a read;
+  `EGS ident: 18 22F150 -> 62F1500F14B0`;
+- each change of status of a read, with the bytes of a bad reply or of a refusal. For the engine rpm the refusal tells
+  which step failed: `Engine rpm: off, NRC 31, reply 7F2C31` is a refused definition (2C), `7F2231` a refused read
+  (22);
+- the link state of the EGS, and the switch of the engine rpm to F303;
+- a `gear:` line each time the DA27 or DA2E bytes change, with the turbine and output rpm, the ratio and the gear worked
+  out from it: `gear: DA27 0004 DA2E 0004 turbine 2000 output 1200 ratio 1.667 gear 4`;
+- `lever:` lines when the lever comes from DA27 or from nothing, or when the app stops trusting DA27;
 - a `probe:` line each time the DDE gear, DDE gear int or CIC gear value changes, with the time, the gear from the
-  speeds and the lever bytes. A guess that changes on more than half of its first 20 reads is not logged further;
-- a `trace:` line at most once a second when something changed, and at least every 10 s: the link, the lever bytes,
-  the speeds, the ratio and its gear, the steady gear, the engine rpm, lock-up, kickdown, brake, ATF and the three
-  guesses, and the scan state;
+  speeds and the DA27 and DA2E bytes. A guess that changes on more than half of its first 20 reads is not logged
+  further;
+- a `trace:` line at most once a second when something changed, and at least every 10 s: the link, the DA27 and DA2E
+  bytes (`pos`, `da2e`), the speeds, the ratio and its gear, the steady gear, the engine rpm of the DDE (`eng`) and of
+  the EGS (`egs`), lock-up, kickdown, brake, ATF and the three guesses, and the scan state;
 - `scan:` lines: the start, each DID found or skipped, the end of the find step with the counts of refusal codes, each
   change of a watched DID with the gear at that time, each DID no longer asked, and a summary when the scan stops;
 - `cand:` lines each time the list of candidates changes, and `scan: final:` lines with the candidates when the scan
@@ -208,41 +216,40 @@ Each kind of line has a limit per run of the app, so the log stays below about 1
 
 To collect the logs, put an empty `CFW/logs_only` on a CFW stick and insert it; they are copied to `CFWLOGS/`.
 
-## Car test of 0.2.0
+## Car test of 0.2.1
 
-The app is built and tested on a PC only. Nothing in this README has been seen in a car yet. This test answers the open
-questions of 0.2.0. It takes about 15 minutes.
+0.2.0 ran in a 2010 F10 with an N57 diesel (EGS SGBD index 0F14B0). The EGS answered all its reads through the CIC,
+and DA27 gave P, R, N and D. The engine rpm stayed off, and only R, 1st and 2nd were seen in DA2E. This test answers
+the open questions of 0.2.1. It takes about 15 minutes.
 
 1. Turn on **Settings > CFW > Logging**. Start the engine and open the app. Keep the full screen open for the whole
    test: the app reads only while it is open.
-2. At a standstill with your foot on the brake, select P, R, N and D in turn, about 10 s each. This shows how DA2E and
-   DA27 encode the lever on this car.
-3. Turn to page 3 and press the controller to start the EGS scan. Stay at a standstill until page 3 shows
-   `EGS scan: watching`.
-4. Drive in M or S and hold each gear for about 10 s at a steady speed: 1, 2, 3 and 4 up, then 4, 3, 2 and 1 down.
-   Hold higher gears too if the road allows. Compare the gear on page 1 with the instrument cluster.
-5. Turn to page 3 and press the controller to stop the scan. Note the candidates.
-6. From a cold start, the ATF temperature should be close to the outside temperature, and climb to about 70 to 90 °C
-   when warm. Press the accelerator to the floor for KICKDOWN, and the brake for BRAKE.
+2. At idle, in P and then in N, wait about 20 s each. Compare the engine rpm on page 1 with `EGS rpm` on page 3.
+3. Optional: on page 3, press the controller to start the EGS scan.
+4. Drive in M or S and hold each gear for about 10 s at a steady speed: 1, 2, 3 and so on up to the highest gear that
+   the road allows, then back down. On page 3, compare `= gear` and `EGS gear` in the ratio line with the gear in the
+   instrument cluster. While driving, compare the engine rpm on page 1 with `EGS rpm` again.
+5. If the scan runs, press the controller on page 3 to stop it. Note the candidates.
+6. Once, where it is safe, press the accelerator to the floor for KICKDOWN. Note whether the lock-up state changes.
 7. Collect `plugin.log` and `plugin.log.1` with `CFW/logs_only`.
 
 ## Known risks
 
-- The EGS reads come from OBDb's BMW 5 Series table, which marks them as debug values for cars up to 2010. A 2010 F10
-  may encode some of them differently, or not have them.
-- That the CIC can reach the EGS at address 18 has not been checked. The DDE (12) answers Live Monitor.
-- The selector values are an assumption: 0 P, 1 R, 2 N, 3 to 9 and 16 D; mode 3 D and 5 S. Unknown values show as
-  `SEL xx` or `MODE xx`. Measurements published from an F30 suggest that DA2E has another coding there; this is why
-  DA27 comes first and why the app doubts both reads.
-- The coding of DA27 is known from an F30 only.
-- The DDE gear reads are listed by OBDb for later model years: 5881 from 2011 and 564F from 2017. Their coding is
-  unknown. D031 is asked at address 63, which is the head unit itself, and CFW may not allow requests to it.
+- The EGS reads come from OBDb's BMW 5 Series table, which marks them as debug values for cars up to 2010. On a 2010 F10
+  they all answered; the ranges of kickdown and lock-up have not been seen to change yet.
+- The coding of DA2E is known for R, 1st and 2nd only. Other values show as `DA2E` and their bytes on page 3. OBDb codes
+  DA2E as selector and mode, which the values seen in two cars do not fit; the app no longer uses it for the lever.
+- That DA34 is the engine rpm, and its scale of 1 rpm per bit, are guesses from idle and a short drive.
+- The DDE of a 2010 F10 refused `22 5955` and the dynamic DID F304. In the same car F303 answered another CFW app; it has
+  not been seen to work for this app yet. The log shows the reply bytes of a refusal.
+- The DDE gear reads are listed by OBDb for later model years: 5881 from 2011 and 564F from 2017. A 2010 F10 refused
+  both. D031 at address 63, the head unit itself, got no answer there.
 - The kickdown light turns on from a value of 50 out of 100. The real range of DA1F is unknown.
 - The unit of the D, S and M times is unknown, so the app shows only shares.
 - CFW's diagnosis service remembers one owner of the dynamic DIDs per control unit. While DPF Alert or Live Monitor
   also use a dynamic DID on the DDE, the service refuses a dynamic read from the app that did not define last, and that
   app defines its block again. This costs a few extra requests per read; the values stay correct.
-- While the screen is open, the app sends up to about 20 requests per second through CFW's shared service, and up to 8
+- While the screen is open, the app sends up to about 25 requests per second through CFW's shared service, and up to 8
   more per cycle while the scan runs. Other apps that read the car at the same time get slower answers.
 - The scan asks the EGS for DIDs that the app does not know. They are read requests (service 22) only; the app never
   writes to the EGS.
@@ -269,4 +276,5 @@ build copies four of them into `docs/`.
 PolyForm Noncommercial 1.0.0, see [LICENSE.md](LICENSE.md) and [NOTICE.md](NOTICE.md). `app/egs.h` is adapted from
 OBDb (the EGS reads, the DDE gear reads 5881 and 564F, and D031) and is under CC BY-SA 4.0. The DA27 lever read and
 its coding are facts from measurements published by [iDriveDeck](https://github.com/inotbarnacle/iDriveDeck); no code
-of it is used. The engine rpm read comes from cic-live-monitor.
+of it is used. The DA2E and DA34 values are facts measured on a 2010 F10. The engine rpm read and its dynamic DID F303
+come from cic-live-monitor.
