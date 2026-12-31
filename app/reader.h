@@ -9,5 +9,6 @@
 void reader_show(void);             /* the full screen appeared: read, starting the job when needed */
 void reader_hide(void);             /* it went away: stop after READER_KEEP_MS */
 void reader_snapshot(GbModel *out); /* the latest values, for the app thread */
+void reader_scan(int on);           /* 1: start the EGS scan again from its first DID; 0: stop it */
 
 #endif

@@ -5,10 +5,21 @@
 
 #include <stdint.h>
 
-enum { GB_SELECTOR, GB_SPEEDS, GB_ENGINE, GB_LOCKUP, GB_KICKDOWN, GB_BRAKE, GB_ATF, GB_OIL, GB_TIMES, GB_READS };
+#include "match.h"
+#include "scan.h"
 
-/* How often a read is asked. */
-enum { GB_EVERY, GB_ALTERNATE, GB_SLOW, GB_RARE };
+/* The first GB_MAIN_READS show on the raw page, the others on the gear sources page. */
+enum { GB_SELECTOR, GB_SPEEDS, GB_ENGINE, GB_LOCKUP, GB_KICKDOWN, GB_BRAKE, GB_ATF, GB_OIL, GB_TIMES,
+       GB_POSITION, GB_DDE_GEAR, GB_DDE_GEAR_INT, GB_HU_GEAR, GB_EGS_IDENT, GB_READS };
+#define GB_MAIN_READS GB_POSITION
+
+/* How often a read is asked. GB_ONCE: until it is answered, again after GB_ONCE_RETRY_MS. */
+enum { GB_EVERY, GB_ALTERNATE, GB_SLOW, GB_RARE, GB_ONCE };
+
+/* Where the lever position comes from. */
+enum { GB_SOURCE_NONE, GB_SOURCE_POSITION, GB_SOURCE_SELECTOR };
+#define GB_DOUBT_POSITION (1u << GB_SOURCE_POSITION)
+#define GB_DOUBT_SELECTOR (1u << GB_SOURCE_SELECTOR)
 
 /* Result of the last attempt of a read. */
 enum { GB_NOT_ASKED, GB_OK, GB_NRC, GB_SILENT, GB_BAD, GB_OFF, GB_NO_CAR };
@@ -37,8 +48,13 @@ enum { GB_PILL_OFF, GB_PILL_ON, GB_PILL_UNKNOWN };
 #define GB_RARE_AGE_MS 180000u         /* time in D, S and M */
 #define GB_SLOW_PERIOD_MS 5000u
 #define GB_RARE_PERIOD_MS 60000u
+#define GB_ONCE_RETRY_MS 60000u
 #define GB_HOLD_MS 1000u               /* a gear stays on screen this long without a new match, as during a shift */
 #define GB_MOVING_RPM 100              /* output shaft rpm below which no gear is worked out */
+#define GB_DOUBT_RPM 300               /* output shaft rpm at which P cannot be true */
+#define GB_DOUBT_REPLIES 3u            /* speed replies in a row that contradict a lever source */
+#define GB_SAME_CYCLE_MS 1000u         /* a lever reply and a speed reply this close come from one cycle */
+#define GB_CANDIDATES 3u
 #define GB_DYNAMIC_DID 0xF304u         /* F303 is left to Live Monitor and DPF Alert */
 
 typedef struct GbReadInfo {
@@ -47,6 +63,7 @@ typedef struct GbReadInfo {
     uint16_t did;
     uint8_t size;      /* data bytes needed after the echo of the DID */
     uint8_t period;    /* GB_EVERY ... */
+    uint8_t probe;     /* a guess: no answer or a refusal by CFW turns this read off, nothing else */
 } GbReadInfo;
 
 extern const GbReadInfo gb_reads[GB_READS];
@@ -59,19 +76,32 @@ typedef struct GbRaw {
     uint16_t ok, fail;
 } GbRaw;
 
+/* The EGS scan and the search for a gear byte, as the reader publishes them. */
+typedef struct GbScanInfo {
+    uint8_t state;               /* SCAN_* */
+    uint8_t cands;
+    uint16_t next, found, watched, rounds;
+    uint16_t steady[MATCH_GEARS]; /* cycles confirmed in each gear */
+    MatchCand cand[GB_CANDIDATES];
+} GbScanInfo;
+
 /* What the reader publishes. */
 typedef struct GbModel {
     GbRaw raw[GB_READS];
     uint8_t link, engine_method;
+    GbScanInfo scan;
 } GbModel;
 
 /* Kept by the app thread while the app runs. */
 typedef struct GbSession {
     int atf_max, slip_max;
     uint8_t have_atf_max, have_slip_max;
-    uint8_t gear;                /* last gear matched in Drive, 0 none */
+    uint8_t gear;                /* last gear matched, 0 none */
     uint32_t gear_ms;            /* time of the reply it came from */
     uint16_t speeds_seen, engine_seen, atf_seen; /* ok counts of the replies already counted */
+    uint8_t doubted;             /* GB_DOUBT_*: sources that contradicted the speeds */
+    uint8_t against[GB_SOURCE_SELECTOR + 1]; /* contradicting speed replies in a row, by source */
+    uint8_t source;              /* GB_SOURCE_* of the lever after the last update */
 } GbSession;
 
 typedef struct GbRowText {
@@ -100,6 +130,10 @@ typedef struct GbFrame {
     char share_text[3][12];
     GbRowText row[GB_READS];
     char method[48];
+    /* gear sources page */
+    char lever_line[64], ratio_line[64], scan_line[64], steady_line[80];
+    char cand[GB_CANDIDATES][96];
+    uint8_t scan_tone, cand_tone[GB_CANDIDATES];
 } GbFrame;
 
 /* Decoding. Each returns 1 with a value that is fresh at now, 0 otherwise. */
@@ -110,6 +144,13 @@ int gb_engine_rpm(const GbModel *m, uint32_t now, int *rpm);
 int gb_temperature(const GbModel *m, unsigned read, uint32_t now, int *celsius);
 int gb_second_byte(const GbModel *m, unsigned read, uint32_t now, unsigned *value);
 int gb_times(const GbModel *m, uint32_t now, uint32_t times[3]);
+
+int gb_position(const GbModel *m, uint32_t now, unsigned *position);  /* byte 1 of DA27 */
+unsigned gb_lever_of_selector(unsigned selector);  /* GB_LEVER_* */
+unsigned gb_lever_of_position(unsigned position);  /* GB_LEVER_* */
+/* The lever from the first source that answers with a known value and has not been doubted. */
+unsigned gb_lever(const GbModel *m, const GbSession *s, uint32_t now, unsigned *source);
+const char *gb_source_name(unsigned source);
 
 int gb_is_drive(unsigned selector);
 unsigned gb_gear_of(int turbine, int output);       /* 1..8 from the ratio, 0 when none is near */
@@ -123,5 +164,7 @@ void gb_session_reset_maxima(GbSession *s);
 void gb_session_update(GbSession *s, const GbModel *m, uint32_t now);
 
 void gb_frame(const GbModel *m, const GbSession *s, uint32_t now, GbFrame *f);
+/* "18 DA0C byte 1: 1=05 2=06 3=-- ... ok 138/140, 3 returns" */
+void gb_candidate_text(const MatchCand *c, char *text, unsigned size);
 
 #endif

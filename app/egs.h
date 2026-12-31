@@ -1,4 +1,5 @@
-/* Reads of the ZF 8HP gearbox control unit (EGS) used by Gearbox Monitor.
+/* Reads of the ZF 8HP gearbox control unit (EGS) used by Gearbox Monitor, and the gear reads of other control units
+ * that version 0.2.0 tries.
  *
  * Adapted from OBDb BMW-5-Series, signalsets/v3/default.json, commit 7a470ee5996fccaf7a8c2fddc8d5f30525d7b9bf
  * (https://github.com/OBDb/BMW-5-Series), licensed CC BY-SA 4.0
@@ -41,5 +42,28 @@
 
 #define EGS_MODE_DRIVE 3
 #define EGS_MODE_SPORT 5
+
+/* Not from OBDb. Lever position as published from measurements on an F30 LCI (EGS SGBD index 0F14B8), with the
+ * engine running: u8 at 1 is 1 P, 2 R, 3 N, 4 D; the other bytes stayed 0. On that car DA2E answered 00 02 in P, N
+ * and D and 00 0A in R. Unknown on a 2010 F10. */
+#define EGS_DID_POSITION 0xDA27u
+#define EGS_POS_PARK    1
+#define EGS_POS_REVERSE 2
+#define EGS_POS_NEUTRAL 3
+#define EGS_POS_DRIVE   4
+
+/* Identification of a BMW UDS control unit: its SGBD index, three bytes on the cars seen so far. */
+#define UDS_DID_SGBD_INDEX 0xF150u
+
+/* Gear reads of other control units, all u8 at 0 with an unknown coding:
+ * - DDE (12) 5881 "Actual gear": OBDb lists it from model year 2011, as unverified up to 2013.
+ * - DDE (12) 564F "Internal gear, including neutral and reverse": OBDb lists it from model year 2017.
+ * - Address 63 D031 "Current gear", 254 = no value: OBDb lists it from model year 2007, as unverified up to 2010.
+ *   63 is the address of the head unit, so the CIC may be asked about itself. */
+#define DDE_DID_ACTUAL_GEAR   0x5881u
+#define DDE_DID_INTERNAL_GEAR 0x564Fu
+#define HU_ADDRESS            0x63u
+#define HU_DID_GEAR           0xD031u
+#define HU_GEAR_NONE          254u
 
 #endif

@@ -6,6 +6,8 @@
 
 #define VIEW_MAIN 0
 #define VIEW_RAW 1
+#define VIEW_SOURCES 2
+#define VIEW_PAGES 3
 
 int view_build(int width, int height, int page); /* creates and loads the screen; 0 = done */
 void view_page(int page);

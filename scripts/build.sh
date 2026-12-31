@@ -19,15 +19,18 @@ cmp LICENSE.md app/assets/LICENSE.md
 cmp NOTICE.md app/assets/NOTICE.md
 
 echo "== host tests"
-gcc "${flags[@]}" -o tests/test_gearbox.out tests/test_gearbox.c app/gearbox.c
+logic=(app/gearbox.c app/match.c app/scan.c)
+gcc "${flags[@]}" -o tests/test_scan.out tests/test_scan.c app/match.c app/scan.c
+./tests/test_scan.out
+gcc "${flags[@]}" -o tests/test_gearbox.out tests/test_gearbox.c "${logic[@]}"
 ./tests/test_gearbox.out
-gcc "${flags[@]}" -o tests/test_reader.out tests/test_reader.c app/gearbox.c
+gcc "${flags[@]}" -o tests/test_reader.out tests/test_reader.c "${logic[@]}"
 ./tests/test_reader.out
 
 echo "== screen previews (host LVGL)"
 mkdir -p tests/preview docs
 rm -f tests/preview/*.ppm tests/preview/*.png
-gcc "${flags[@]}" -o tests/preview.out tests/preview.c app/view.c app/gearbox.c \
+gcc "${flags[@]}" -o tests/preview.out tests/preview.c app/view.c "${logic[@]}" \
     "$sdk/lib/linux/libcicfw-lvgl8.so.1" -Wl,-rpath,"$sdk/lib/linux"
 ./tests/preview.out 800 480 tests/preview
 ./tests/preview.out 1280 480 tests/preview
@@ -35,6 +38,7 @@ python3 scripts/ppm2png.py tests/preview/*.ppm
 cp tests/preview/driving-800x480.png docs/preview-800x480.png
 cp tests/preview/driving-1280x480.png docs/preview-1280x480.png
 cp tests/preview/raw-800x480.png docs/preview-raw-800x480.png
+cp tests/preview/sources-800x480.png docs/preview-sources-800x480.png
 echo "previews in tests/preview/"
 
 echo "== SH4 warnings"  # cfw.py shows compiler output only when the build fails

@@ -30,7 +30,7 @@ typedef struct Geo {
 
 static const Geo geos[2] = {
     {220, 260, 104, 176, 18, 224, 16, 30, 300, 96, 84,
-     {14, 146, 236, 350, 424, 480}, {128, 86, 110, 70, 52, 272}},
+     {14, 156, 240, 356, 434, 488}, {140, 82, 114, 72, 52, 272}},
     {300, 420, 140, 200, 22, 264, 24, 44, 480, 120, 110,
      {20, 200, 352, 552, 662, 762}, {178, 150, 198, 108, 98, 470}},
 };
@@ -38,7 +38,7 @@ static const Geo geos[2] = {
 static struct View {
     const Geo *g;
     int width, page, fresh, share_w;
-    lv_obj_t *screen, *main, *raw;
+    lv_obj_t *screen, *main, *raw, *src;
     lv_obj_t *status_dot, *status, *page_label;
     lv_obj_t *seg[7], *lever[4], *mode, *mode_text, *kickdown, *kickdown_text, *brake, *brake_text;
     lv_obj_t *meter, *atf, *atf_unit, *atf_max, *oil;
@@ -48,6 +48,7 @@ static struct View {
     lv_obj_t *share_text[3], *share_track, *share_seg[3];
     lv_obj_t *row[GB_READS][6];
     lv_obj_t *method;
+    lv_obj_t *lever_line, *ratio_line, *scan_line, *steady_line, *cand[GB_CANDIDATES];
     GbFrame last;
 } v;
 
@@ -105,9 +106,9 @@ static void build_header(void)
     const Geo *g = v.g;
     text(v.screen, 16, 11, 0, &lv_font_montserrat_20, TEXT, LV_TEXT_ALIGN_LEFT, "Gearbox Monitor");
     v.status_dot = box(v.screen, g->status_x, 18, 10, 10, MUTED, LV_RADIUS_CIRCLE);
-    v.status = text(v.screen, g->status_x + 18, 14, v.width - g->status_x - 18 - 150, &lv_font_montserrat_14, MUTED,
-                    LV_TEXT_ALIGN_LEFT, "");
-    v.page_label = text(v.screen, v.width - 16 - 140, 14, 140, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_RIGHT, "");
+    v.status = text(v.screen, g->status_x + 18, 14, v.width - g->status_x - 18 - 16 - 180 - 8, &lv_font_montserrat_14,
+                    MUTED, LV_TEXT_ALIGN_LEFT, "");
+    v.page_label = text(v.screen, v.width - 16 - 180, 14, 180, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_RIGHT, "");
     box(v.screen, 0, 44, v.width, 1, EDGE, 0);
 }
 
@@ -239,20 +240,22 @@ static void build_shares(lv_obj_t *parent)
     }
 }
 
-static void build_raw(void)
+/* A page with the reads from to to - 1 as rows; returns its panel. */
+static lv_obj_t *build_table(lv_obj_t **page, unsigned from, unsigned to)
 {
     static const char *const heads[6] = {"READ", "REQUEST", "STATUS", "OK/FAIL", "AGE", "LAST REPLY, DATA BYTES"};
     const Geo *g = v.g;
     lv_obj_t *p;
-    int c, i;
+    unsigned i;
+    int c;
 
-    v.raw = plain(v.screen, 0, 52, v.width, 428);
-    p = panel(v.raw, 16, 0, v.width - 32, 416);
+    *page = plain(v.screen, 0, 52, v.width, 428);
+    p = panel(*page, 16, 0, v.width - 32, 416);
     for (c = 0; c < 6; ++c)
         text(p, g->col[c], 10, g->col_w[c], &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, heads[c]);
     box(p, 10, 32, v.width - 54, 1, EDGE, 0);
-    for (i = 0; i < GB_READS; ++i) {
-        int y = 40 + i * 33;
+    for (i = from; i < to; ++i) {
+        int y = 40 + (int)(i - from) * 33;
         v.row[i][0] = text(p, g->col[0], y, g->col_w[0], &lv_font_montserrat_20, TEXT, LV_TEXT_ALIGN_LEFT,
                            gb_reads[i].name);
         for (c = 1; c < 6; ++c)
@@ -260,9 +263,32 @@ static void build_raw(void)
                                c == 2 ? &lv_font_montserrat_20 : &lv_font_montserrat_14, c == 5 ? TEXT : MUTED,
                                LV_TEXT_ALIGN_LEFT, "");
     }
-    v.method = text(p, g->col[0], 346, v.width - 64, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "");
-    text(p, g->col[0], 372, v.width - 64, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT,
+    return p;
+}
+
+static void build_raw(void)
+{
+    lv_obj_t *p = build_table(&v.raw, 0, GB_MAIN_READS);
+    int x = v.g->col[0], w = v.width - 64;
+    v.method = text(p, x, 346, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "");
+    text(p, x, 372, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT,
          "Turn: page    Push on page 1: reset maxima    Back: close");
+}
+
+static void build_sources(void)
+{
+    lv_obj_t *p = build_table(&v.src, GB_MAIN_READS, GB_READS);
+    int x = v.g->col[0], w = v.width - 64, y = 40 + (GB_READS - GB_MAIN_READS) * 33 + 2;
+    unsigned i;
+    box(p, 10, y, v.width - 54, 1, EDGE, 0);
+    v.lever_line = text(p, x, y + 8, w / 2 - 8, &lv_font_montserrat_14, TEXT, LV_TEXT_ALIGN_LEFT, "");
+    v.ratio_line = text(p, x + w / 2, y + 8, w / 2, &lv_font_montserrat_14, TEXT, LV_TEXT_ALIGN_LEFT, "");
+    v.scan_line = text(p, x, y + 30, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "");
+    v.steady_line = text(p, x, y + 52, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "");
+    for (i = 0; i < GB_CANDIDATES; ++i)
+        v.cand[i] = text(p, x, y + 80 + (int)i * 22, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT, "");
+    text(p, x, 372, w, &lv_font_montserrat_14, MUTED, LV_TEXT_ALIGN_LEFT,
+         "Turn: page    Push: start or stop the EGS scan    Back: close");
 }
 
 int view_build(int width, int height, int page)
@@ -287,6 +313,7 @@ int view_build(int width, int height, int page)
     build_rpm(v.main, 48 + v.g->gear_w + v.g->atf_w, rpm_w);
     build_shares(v.main);
     build_raw();
+    build_sources();
 
     v.fresh = 1;
     view_page(page);
@@ -296,18 +323,19 @@ int view_build(int width, int height, int page)
 
 void view_page(int page)
 {
-    v.page = page == VIEW_RAW ? VIEW_RAW : VIEW_MAIN;
+    static const char *const labels[VIEW_PAGES] = {"1/3", "RAW READS   2/3", "GEAR SOURCES   3/3"};
+    lv_obj_t *pages[VIEW_PAGES];
+    int i;
+    v.page = page >= 0 && page < VIEW_PAGES ? page : VIEW_MAIN;
     if (!v.screen) return;
     v.fresh = 1;
-    if (v.page == VIEW_RAW) {
-        lv_obj_add_flag(v.main, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(v.raw, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(v.page_label, "RAW READS   2/2");
-    } else {
-        lv_obj_add_flag(v.raw, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(v.main, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(v.page_label, "1/2");
-    }
+    pages[VIEW_MAIN] = v.main;
+    pages[VIEW_RAW] = v.raw;
+    pages[VIEW_SOURCES] = v.src;
+    for (i = 0; i < VIEW_PAGES; ++i)
+        if (i != v.page) lv_obj_add_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(pages[v.page], LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(v.page_label, labels[v.page]);
 }
 
 int view_current_page(void)
@@ -392,10 +420,10 @@ static void apply_main(const GbFrame *f)
             set_text(v.share_text[i], f->share_text[i], f->share_valid ? TEXT : DIM);
 }
 
-static void apply_raw(const GbFrame *f)
+static void apply_rows(const GbFrame *f, unsigned from, unsigned to)
 {
     unsigned i;
-    for (i = 0; i < GB_READS; ++i) {
+    for (i = from; i < to; ++i) {
         const GbRowText *r = &f->row[i], *was = &v.last.row[i];
         if (v.fresh || strcmp(r->request, was->request)) lv_label_set_text(v.row[i][1], r->request);
         if (v.fresh || strcmp(r->status, was->status) || r->tone != was->tone)
@@ -404,7 +432,24 @@ static void apply_raw(const GbFrame *f)
         if (v.fresh || strcmp(r->age, was->age)) lv_label_set_text(v.row[i][4], r->age);
         if (v.fresh || strcmp(r->data, was->data)) lv_label_set_text(v.row[i][5], r->data);
     }
+}
+
+static void apply_raw(const GbFrame *f)
+{
+    apply_rows(f, 0, GB_MAIN_READS);
     if (TEXT_CHANGED(method)) lv_label_set_text(v.method, f->method);
+}
+
+static void apply_sources(const GbFrame *f)
+{
+    unsigned i;
+    apply_rows(f, GB_MAIN_READS, GB_READS);
+    if (TEXT_CHANGED(lever_line)) lv_label_set_text(v.lever_line, f->lever_line);
+    if (TEXT_CHANGED(ratio_line)) lv_label_set_text(v.ratio_line, f->ratio_line);
+    if (TEXT_CHANGED(scan_line) || CHANGED(scan_tone)) set_text(v.scan_line, f->scan_line, tones[f->scan_tone]);
+    if (TEXT_CHANGED(steady_line)) lv_label_set_text(v.steady_line, f->steady_line);
+    for (i = 0; i < GB_CANDIDATES; ++i)
+        if (TEXT_CHANGED(cand[i]) || CHANGED(cand_tone[i])) set_text(v.cand[i], f->cand[i], tones[f->cand_tone[i]]);
 }
 
 void view_apply(const GbFrame *f)
@@ -416,6 +461,7 @@ void view_apply(const GbFrame *f)
     }
     /* Only the page on screen; view_page makes the next frame complete. */
     if (v.page == VIEW_RAW) apply_raw(f);
+    else if (v.page == VIEW_SOURCES) apply_sources(f);
     else apply_main(f);
     v.last = *f;
     v.fresh = 0;

@@ -85,6 +85,7 @@ static void driving(void)
     s.have_atf_max = s.have_slip_max = 1;
     m.link = GB_LINK_OK;
     PUT(GB_SELECTOR, 40, 0x05, EGS_MODE_DRIVE);
+    PUT(GB_POSITION, 60, 0x00, EGS_POS_DRIVE);
     speeds(1850, 1110);
     engine(1890);
     PUT(GB_LOCKUP, 20, 0x00, EGS_LOCKUP_CLOSED_LOW);
@@ -93,6 +94,10 @@ static void driving(void)
     temperature(GB_ATF, 78);
     temperature(GB_OIL, 92);
     PUT(GB_TIMES, 42000, 0x00, 0x00, 0x5D, 0xC0, 0x00, 0x00, 0x2E, 0xE0, 0x00, 0x00, 0x0F, 0xA0);
+    PUT(GB_EGS_IDENT, 90000, 0x0F, 0x14, 0xB8);
+    PUT(GB_DDE_GEAR, 300, 0x04);
+    refuse(GB_DDE_GEAR_INT, GB_OFF, 0x31);
+    refuse(GB_HU_GEAR, GB_OFF, 0);
 }
 
 static void sport(void)
@@ -104,6 +109,7 @@ static void sport(void)
     PUT(GB_LOCKUP, 20, 0x00, EGS_LOCKUP_CONTROL_HIGH);
     PUT(GB_KICKDOWN, 300, 0x00, 0x64);
     temperature(GB_ATF, 112);
+    PUT(GB_DDE_GEAR, 300, 0x02);
 }
 
 static void parked(void)
@@ -112,6 +118,7 @@ static void parked(void)
     gb_session_init(&s);
     m.link = GB_LINK_OK;
     PUT(GB_SELECTOR, 40, 0x00, EGS_MODE_DRIVE);
+    PUT(GB_POSITION, 60, 0x00, EGS_POS_PARK);
     speeds(745, 0); /* in P the turbine turns freely with the engine */
     engine(760);
     PUT(GB_LOCKUP, 20, 0x00, EGS_LOCKUP_OPEN);
@@ -142,6 +149,44 @@ static void raw(void)
     m.raw[GB_SPEEDS].ok = 14400;
     m.raw[GB_SPEEDS].fail = 112;
     m.raw[GB_OIL].ok_ms = NOW - 2000000u;
+}
+
+static void candidate(unsigned i, unsigned ecu, unsigned did, unsigned byte, const uint8_t *value, unsigned samples,
+                      unsigned misses, unsigned returns)
+{
+    MatchCand *c = &m.scan.cand[i];
+    unsigned g;
+    c->ecu = (uint8_t)ecu;
+    c->did = (uint16_t)did;
+    c->byte = (uint8_t)byte;
+    for (g = 0; g < MATCH_GEARS; ++g)
+        if (value[g] != 0xFF) {
+            c->gears |= (uint8_t)(1u << g);
+            c->value[g] = value[g];
+        }
+    c->samples = (uint16_t)samples;
+    c->misses = (uint16_t)misses;
+    c->returns = (uint8_t)returns;
+    if (m.scan.cands <= i) m.scan.cands = (uint8_t)(i + 1u);
+}
+
+/* Page 3 while watching after a find, with a doubted DA27 and the widest candidate texts. */
+static void sources(void)
+{
+    static const uint8_t egs[MATCH_GEARS] = {0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0xFF, 0xFF},
+                         dde[MATCH_GEARS] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0xFF, 0xFF},
+                         odd[MATCH_GEARS] = {0x31, 0x52, 0x73, 0x94, 0xB5, 0xD6, 0xFF, 0xFF};
+    static const uint16_t steady[MATCH_GEARS] = {118, 204, 356, 412, 288, 97, 0, 0};
+    driving();
+    s.doubted = GB_DOUBT_POSITION;
+    m.scan.state = SCAN_WATCH;
+    m.scan.found = 12;
+    m.scan.watched = 9;
+    m.scan.rounds = 1874;
+    memcpy(m.scan.steady, steady, sizeof steady);
+    candidate(0, 0x18, 0xDA0C, 1, egs, 1475, 0, 31);
+    candidate(1, 0x12, DDE_DID_ACTUAL_GEAR, 0, dde, 737, 0, 29);
+    candidate(2, 0x18, 0xDA4B, 3, odd, 1475, 9, 12);
 }
 
 static int write_ppm(const char *dir, const char *name)
@@ -203,7 +248,7 @@ int main(int argc, char **argv)
     if (view_build(width, height, VIEW_MAIN)) return 3;
     if (shot(argv[3], "driving", driving, VIEW_MAIN) || shot(argv[3], "sport", sport, VIEW_MAIN) ||
         shot(argv[3], "parked", parked, VIEW_MAIN) || shot(argv[3], "silent", silent, VIEW_MAIN) ||
-        shot(argv[3], "raw", raw, VIEW_RAW))
+        shot(argv[3], "raw", raw, VIEW_RAW) || shot(argv[3], "sources", sources, VIEW_SOURCES))
         return 4;
     return 0;
 }
